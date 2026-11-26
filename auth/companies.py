@@ -19,7 +19,7 @@ def obtener_membresias(cliente, usuario_id: str) -> list[dict]:
     ).limit(1).execute()
     perfiles = perfil_resp.data or []
     if not perfiles or not perfiles[0].get("rol_global_id"):
-        return []
+        return membresias
     rol_resp = cliente.table("roles").select("id, codigo, nombre").eq(
         "id", perfiles[0]["rol_global_id"]
     ).limit(1).execute()

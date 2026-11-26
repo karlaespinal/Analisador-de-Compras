@@ -159,6 +159,55 @@ class PruebasSupabaseAuth(unittest.TestCase):
         self.assertEqual(len(app.tabs), 0)
         self.assertTrue(any("Autenticación no configurada" in str(element.value) for element in app.error))
 
+    def test_login_renderiza_encabezado_y_formulario_con_componentes_nativos(self):
+        app_path = Path(__file__).resolve().parents[1] / "app.py"
+        cliente = SimpleNamespace(auth=SimpleNamespace())
+        app = AppTest.from_file(str(app_path))
+        with patch.object(auth_session, "obtener_cliente_supabase", return_value=cliente):
+            app.run(timeout=20)
+
+        self.assertFalse(app.exception)
+        self.assertTrue(any(element.value == "AREX" for element in app.title))
+        self.assertTrue(any("Analítica empresarial segura" in element.value for element in app.caption))
+        self.assertTrue(any(element.label == "Correo electrónico" for element in app.text_input))
+        self.assertTrue(any(element.label == "Contraseña" for element in app.text_input))
+
+    def test_login_muestra_los_tres_formularios_sin_perder_campos(self):
+        app_path = Path(__file__).resolve().parents[1] / "app.py"
+        cliente = SimpleNamespace(auth=SimpleNamespace())
+        app = AppTest.from_file(str(app_path))
+        with patch.object(auth_session, "obtener_cliente_supabase", return_value=cliente):
+            app.run(timeout=20)
+            app.radio[0].set_value("Crear cuenta").run(timeout=20)
+            etiquetas_registro = {element.label for element in app.text_input}
+            self.assertTrue({
+                "Nombre completo", "Correo electrónico", "Contraseña", "Confirmar contraseña",
+                "Nombre de la empresa", "País", "Nombre comercial (opcional)",
+            }.issubset(etiquetas_registro))
+
+            app.radio[0].set_value("Recuperar contraseña").run(timeout=20)
+            self.assertTrue(any(element.label == "Correo electrónico" for element in app.text_input))
+            self.assertTrue(any(
+                element.label == "Enviar enlace de recuperación" for element in app.button
+            ))
+
+            app.radio[0].set_value("Iniciar sesión").run(timeout=20)
+            self.assertTrue(any(element.label == "Iniciar sesión" for element in app.button))
+            self.assertFalse(app.exception)
+
+    def test_enlace_otp_muestra_nueva_contrasena_en_tarjeta_auth(self):
+        app_path = Path(__file__).resolve().parents[1] / "app.py"
+        cliente = SimpleNamespace(auth=SimpleNamespace())
+        app = AppTest.from_file(str(app_path))
+        app.session_state["_auth_recuperacion_pendiente"] = True
+        with patch.object(auth_session, "obtener_cliente_supabase", return_value=cliente):
+            app.run(timeout=20)
+
+        self.assertFalse(app.exception)
+        self.assertTrue(any(element.value == "AREX" for element in app.title))
+        self.assertTrue(any(element.label == "Nueva contraseña" for element in app.text_input))
+        self.assertTrue(any(element.label == "Confirmar contraseña" for element in app.text_input))
+
     def test_migracion_declara_rls_y_limita_roles_privilegiados(self):
         ruta = Path(__file__).resolve().parents[1] / "supabase" / "migrations" / "20261126000100_auth_multiempresa.sql"
         sql = ruta.read_text(encoding="utf-8").lower()

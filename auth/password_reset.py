@@ -7,9 +7,11 @@ from config.settings import obtener_configuracion_supabase
 
 
 def solicitar_recuperacion(cliente) -> None:
-    with st.form("auth_recuperacion"):
-        correo = st.text_input("Correo electrónico", max_chars=254)
-        enviar = st.form_submit_button("Enviar enlace de recuperación", use_container_width=True)
+    with st.form("auth_recuperacion", border=False):
+        correo = st.text_input("Correo electrónico", max_chars=254, key="auth_recovery_email")
+        enviar = st.form_submit_button(
+            "Enviar enlace de recuperación", width="stretch", key="auth_recovery_submit"
+        )
     if not enviar:
         return
     if "@" not in correo or not correo.strip():
@@ -55,10 +57,14 @@ def procesar_enlace_otp(cliente) -> bool:
 
 def actualizar_contrasena(cliente) -> None:
     st.info("El enlace fue validado. Define una contraseña nueva.")
-    with st.form("auth_nueva_contrasena", clear_on_submit=True):
-        nueva = st.text_input("Nueva contraseña", type="password", max_chars=128)
-        confirmar = st.text_input("Confirmar contraseña", type="password", max_chars=128)
-        guardar = st.form_submit_button("Actualizar contraseña", type="primary")
+    with st.form("auth_nueva_contrasena", clear_on_submit=True, border=False):
+        nueva = st.text_input("Nueva contraseña", type="password", max_chars=128, key="auth_password_new")
+        confirmar = st.text_input(
+            "Confirmar contraseña", type="password", max_chars=128, key="auth_password_confirm"
+        )
+        guardar = st.form_submit_button(
+            "Actualizar contraseña", type="primary", key="auth_password_submit"
+        )
     if not guardar:
         return
     if len(nueva) < 8:

@@ -7,15 +7,23 @@ from config.settings import obtener_configuracion_supabase
 
 
 def registrar_usuario(cliente) -> None:
-    with st.form("auth_registro", clear_on_submit=True):
-        nombre = st.text_input("Nombre completo", max_chars=120)
-        correo = st.text_input("Correo electrónico", max_chars=254)
-        contrasena = st.text_input("Contraseña", type="password", max_chars=128)
-        confirmar = st.text_input("Confirmar contraseña", type="password", max_chars=128)
-        empresa = st.text_input("Nombre de la empresa", max_chars=160)
-        pais = st.text_input("País", max_chars=100)
-        comercial = st.text_input("Nombre comercial (opcional)", max_chars=160)
-        enviar = st.form_submit_button("Crear cuenta", type="primary", use_container_width=True)
+    with st.form("auth_registro", clear_on_submit=True, border=False):
+        nombre = st.text_input("Nombre completo", max_chars=120, key="auth_register_fullname")
+        correo = st.text_input("Correo electrónico", max_chars=254, key="auth_register_email")
+        contrasena = st.text_input(
+            "Contraseña", type="password", max_chars=128, key="auth_register_password"
+        )
+        confirmar = st.text_input(
+            "Confirmar contraseña", type="password", max_chars=128, key="auth_register_confirm"
+        )
+        empresa = st.text_input("Nombre de la empresa", max_chars=160, key="auth_register_company")
+        pais = st.text_input("País", max_chars=100, key="auth_register_country")
+        comercial = st.text_input(
+            "Nombre comercial (opcional)", max_chars=160, key="auth_register_trade_name"
+        )
+        enviar = st.form_submit_button(
+            "Crear cuenta", type="primary", width="stretch", key="auth_register_submit"
+        )
 
     if not enviar:
         return

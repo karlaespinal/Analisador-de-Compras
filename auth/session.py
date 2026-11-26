@@ -121,14 +121,14 @@ def render_gate() -> bool:
 
     if password_reset.procesar_enlace_otp(cliente):
         if st.session_state.get("_auth_recuperacion_pendiente"):
-            password_reset.actualizar_contrasena(cliente)
+            login.render_actualizar_contrasena(cliente)
             return False
         if not st.session_state.get("_auth_usuario_id"):
             login.render(cliente)
             return False
 
     if st.session_state.get("_auth_recuperacion_pendiente"):
-        password_reset.actualizar_contrasena(cliente)
+        login.render_actualizar_contrasena(cliente)
         return False
 
     if not st.session_state.get("_auth_usuario_id"):
