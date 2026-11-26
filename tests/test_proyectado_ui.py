@@ -1,0 +1,75 @@
+from pathlib import Path
+import unittest
+
+import pandas as pd
+from streamlit.testing.v1 import AppTest
+
+from core.arex_herramientas import HERRAMIENTAS
+from ui.proyectado import _filtrar_resultado, _pagina_resultado
+
+
+class PruebasInterfazProyectado(unittest.TestCase):
+    def test_tabla_de_planificacion_filtra_y_pagina_sin_perder_filas(self):
+        df = pd.DataFrame({
+            "SKU": ["A-1", "B-2", "A-3"],
+            "Sugerido de compra": [2, 0, 5],
+        })
+
+        filtrado = _filtrar_resultado(df, solo_compra=True, buscar="A-")
+        pagina = _pagina_resultado(filtrado, pagina=2, tamano=1)
+
+        self.assertEqual(filtrado["SKU"].tolist(), ["A-1", "A-3"])
+        self.assertEqual(pagina["SKU"].tolist(), ["A-3"])
+        self.assertEqual(df["SKU"].tolist(), ["A-1", "B-2", "A-3"])
+    def test_arex_expone_herramientas_para_analizar_y_modificar_planificacion(self):
+        herramientas = {herramienta.__name__ for herramienta in HERRAMIENTAS}
+        self.assertIn("analizar_planificacion", herramientas)
+        self.assertIn("modificar_planificacion", herramientas)
+
+    def test_aplicacion_renderiza_resultado_con_tendencias(self):
+        meses = {f"M.{12 - i}": [4, 1] for i in range(12)}
+        df = pd.DataFrame({
+            "SKU": ["A", "B"], "Stock": [0, 8], "Mínimo": [4, 2], "Máximo": [20, 10], **meses,
+        })
+        archivo_app = Path(__file__).resolve().parents[1] / "app.py"
+        app = AppTest.from_file(str(archivo_app))
+        app.session_state["df"] = df
+        app.session_state["proy_origen"] = "Datos cargados"
+        app.session_state["cfg_hist"] = 12
+        app.session_state["cfg_seg"] = 20
+        app.session_state["cfg_servicio"] = 95
+        app.session_state["cfg_leadtime"] = 7
+        app.session_state["cfg_efectividad"] = True
+        app.session_state["cfg_efectividad_min"] = 50
+        app.session_state["cfg_pendiente"] = True
+        app.session_state["cfg_abc"] = False
+        app.session_state["cfg_abc_base"] = "Unidades vendidas"
+        app.session_state["cfg_abc_origen"] = "Calculada por Arex"
+        app.session_state["cfg_transito_stock"] = False
+        app.session_state["map_codigo"] = "SKU"
+        app.session_state["map_stock"] = "Stock"
+        app.session_state["map_minimo"] = "Mínimo"
+        app.session_state["map_maximo"] = "Máximo"
+        app.session_state["map_ventas_ultimo"] = "M.12"
+        app.session_state["map_ventas_actual"] = "M.1"
+
+        app.run(timeout=20)
+
+        self.assertFalse(app.exception)
+        self.assertIn("proy_resultado", app.session_state, (
+            f"Fuente: {app.session_state.get('proy_origen')}; "
+            f"datos activos: {isinstance(app.session_state.get('df'), pd.DataFrame)}; "
+            f"datos de Proyectado: {isinstance(app.session_state.get('proy_datos_fuente'), pd.DataFrame)}"
+        ))
+        resultado = app.session_state["proy_resultado"]
+        self.assertEqual(len(resultado), 2)
+        self.assertIn("Tendencia", resultado.columns)
+        self.assertIn("Comentario de tendencia", resultado.columns)
+        self.assertEqual(
+            set(app.session_state["dash_tendencias_filtro"]),
+            {"A Alza", "Moderada", "Ventas Bajas"},
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
