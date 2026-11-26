@@ -3,7 +3,9 @@ import unittest
 
 import pandas as pd
 from streamlit.testing.v1 import AppTest
+from unittest.mock import patch
 
+from auth import session as auth_session
 from core.arex_herramientas import HERRAMIENTAS
 from ui.proyectado import _filtrar_resultado, _pagina_resultado
 
@@ -53,7 +55,8 @@ class PruebasInterfazProyectado(unittest.TestCase):
         app.session_state["map_ventas_ultimo"] = "M.12"
         app.session_state["map_ventas_actual"] = "M.1"
 
-        app.run(timeout=20)
+        with patch.object(auth_session, "render_gate", return_value=True):
+            app.run(timeout=20)
 
         self.assertFalse(app.exception)
         self.assertIn("proy_resultado", app.session_state, (

@@ -12,10 +12,13 @@ st.set_page_config(
 )
 
 from core.estado import iniciar_estado  # noqa: E402  (set_page_config debe ir primero)
+from auth import companies as auth_companies, session as auth_session  # noqa: E402
 from ui import alertas, arex, configuraciones, dashboard, datos_lineal, estilos, tablas_relacionadas, en_vivo, proyectado  # noqa: E402
 
 
 def main() -> None:
+    if not auth_session.render_gate():
+        return
     iniciar_estado()
     estilos.aplicar_estilos()
     estilos.encabezado(
@@ -39,6 +42,7 @@ def main() -> None:
         tablas_relacionadas.render()
     with tab_config:
         configuraciones.render()
+        auth_companies.render_gestion_equipo()
     with tab_live:
         en_vivo.render()
     # Chatbot flotante (abajo a la derecha): permanece disponible en todas las pestañas.

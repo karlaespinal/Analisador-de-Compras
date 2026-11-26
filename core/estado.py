@@ -22,6 +22,20 @@ ARCHIVO_PERSISTENCIA = Path(__file__).resolve().parents[1] / "data" / "estado_an
 
 
 def _restaurar_estado() -> dict:
+    cliente = st.session_state.get("_supabase_cliente")
+    usuario_id = st.session_state.get("_auth_usuario_id")
+    empresa_id = st.session_state.get("_auth_empresa_id")
+    if cliente is not None and usuario_id and empresa_id:
+        try:
+            respuesta = cliente.table("preferencias_usuario").select("preferencias").eq(
+                "usuario_id", usuario_id
+            ).eq("empresa_id", empresa_id).limit(1).execute()
+            filas = respuesta.data or []
+            preferencias = filas[0].get("preferencias", {}) if filas else {}
+            return preferencias if isinstance(preferencias, dict) else {}
+        except Exception as exc:
+            st.session_state["error_persistencia"] = str(exc)
+            return {}
     try:
         if ARCHIVO_PERSISTENCIA.exists():
             with ARCHIVO_PERSISTENCIA.open("r", encoding="utf-8") as archivo:
@@ -43,7 +57,6 @@ def _serializar_valor(valor):
 def guardar_estado_persistente() -> None:
     """Persiste preferencias pequeñas; los datos tabulares permanecen en la sesión."""
     try:
-        ARCHIVO_PERSISTENCIA.parent.mkdir(parents=True, exist_ok=True)
         datos = {
             clave: st.session_state.get(clave)
             for clave in ("proy_nombre", "proy_mapeo", "proy_origen", "map_codigo", "map_descripcion",
@@ -66,6 +79,19 @@ def guardar_estado_persistente() -> None:
                              "dash_sql_", "dash_excel_hoja_")
         datos.update({clave: st.session_state[clave] for clave in st.session_state
                       if clave.startswith(prefijos_dashboard)})
+        cliente = st.session_state.get("_supabase_cliente")
+        usuario_id = st.session_state.get("_auth_usuario_id")
+        empresa_id = st.session_state.get("_auth_empresa_id")
+        if cliente is not None and usuario_id and empresa_id:
+            serializados = json.loads(json.dumps(datos, ensure_ascii=False, default=_serializar_valor))
+            cliente.table("preferencias_usuario").upsert({
+                "usuario_id": usuario_id,
+                "empresa_id": empresa_id,
+                "preferencias": serializados,
+            }, on_conflict="usuario_id,empresa_id").execute()
+            st.session_state.pop("error_persistencia", None)
+            return
+        ARCHIVO_PERSISTENCIA.parent.mkdir(parents=True, exist_ok=True)
         temporal = ARCHIVO_PERSISTENCIA.with_suffix(".tmp")
         with temporal.open("w", encoding="utf-8") as archivo:
             json.dump(datos, archivo, ensure_ascii=False, default=_serializar_valor)

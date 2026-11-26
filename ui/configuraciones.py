@@ -149,7 +149,7 @@ def _conexion_bd() -> None:
                             engine.dispose()
                             st.session_state["bd_engines"].pop(motor, None)
                             st.rerun()
-                    st.caption("Los parámetros de conexión se conservan localmente; la contraseña no se guarda en archivos y debe introducirse al conectar. En producción utiliza usuarios SQL de solo lectura.")
+                    st.caption("Los parámetros no sensibles se guardan por usuario y empresa en Supabase; la contraseña SQL no se persiste y debe introducirse al conectar. En producción utiliza usuarios SQL de solo lectura.")
 
 
 def render() -> None:

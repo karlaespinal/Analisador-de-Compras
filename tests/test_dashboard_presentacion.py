@@ -3,6 +3,9 @@ import unittest
 
 import pandas as pd
 from streamlit.testing.v1 import AppTest
+from unittest.mock import patch
+
+from auth import session as auth_session
 
 
 class PruebasPresentacionDashboard(unittest.TestCase):
@@ -39,16 +42,17 @@ class PruebasPresentacionDashboard(unittest.TestCase):
         app.session_state["map_ventas_ultimo"] = "M.12"
         app.session_state["map_ventas_actual"] = "M.1"
 
-        app.run(timeout=30)
-
-        self.assertFalse(app.exception)
-        self.assertTrue(any("Presentación ejecutiva" in str(element.value) for element in app.markdown))
-        self.assertTrue(any("Forecasting de ventas" in str(element.value) for element in app.markdown))
-
-        for nivel in ("Familia", "Marca"):
-            app.session_state["forecast_nivel_ventas"] = nivel
+        with patch.object(auth_session, "render_gate", return_value=True):
             app.run(timeout=30)
+
             self.assertFalse(app.exception)
+            self.assertTrue(any("Presentación ejecutiva" in str(element.value) for element in app.markdown))
+            self.assertTrue(any("Forecasting de ventas" in str(element.value) for element in app.markdown))
+
+            for nivel in ("Familia", "Marca"):
+                app.session_state["forecast_nivel_ventas"] = nivel
+                app.run(timeout=30)
+                self.assertFalse(app.exception)
 
 
 if __name__ == "__main__":

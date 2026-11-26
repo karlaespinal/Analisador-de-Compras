@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import time
+from uuid import uuid4
 
 import streamlit as st
 
@@ -19,9 +20,16 @@ TTL_LECTURA_SEGUNDOS = 30
 
 
 def clave_engine(engine, motor: str | None = None) -> str:
-    """Distingue motores y conexiones sin incluir la contraseña en la clave."""
+    """Distingue conexiones y sesiones sin incluir la contraseña en la clave."""
     url = engine.url.render_as_string(hide_password=True)
-    return f"{motor or engine.dialect.name}:{url}:{id(engine)}"
+    try:
+        scope = st.session_state.get("_arex_cache_sesion")
+        if not scope:
+            scope = uuid4().hex
+            st.session_state["_arex_cache_sesion"] = scope
+    except Exception:
+        scope = f"standalone-{id(engine)}"
+    return f"{motor or engine.dialect.name}:{url}:{id(engine)}:{scope}"
 
 
 @st.cache_data(ttl=TTL_LECTURA_SEGUNDOS, max_entries=256, show_spinner=False)

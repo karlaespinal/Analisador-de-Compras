@@ -1,0 +1,4 @@
+project_id = "arex-multiempresa"
+
+[functions.invitar-usuario]
+verify_jwt = true

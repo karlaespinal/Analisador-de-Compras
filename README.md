@@ -17,6 +17,57 @@ streamlit run app.py
 
 Ejecuta el comando desde esta carpeta (ahí vive `.streamlit/config.toml` con el tema).
 
+## Acceso SaaS con Supabase
+
+AREX exige una sesión autenticada. En desarrollo, copia `.env.example` como `.env` y configura
+`SUPABASE_URL`, `SUPABASE_ANON_KEY` y `SUPABASE_REDIRECT_URL`. No uses una clave `service_role`
+en `.env`, Streamlit Secrets ni en el repositorio.
+
+1. En Supabase, aplica `supabase/migrations/20261126000100_auth_multiempresa.sql` desde SQL Editor
+   o con Supabase CLI. El trigger crea el perfil, la empresa, la membresía de administrador y una suscripción
+   inicial `free/trial` al registrar un usuario con empresa; el nombre y país normalizados no pueden duplicarse.
+2. Activa la confirmación de correo en **Authentication → Providers → Email** y agrega la URL local o
+   de Streamlit Community Cloud a **URL Configuration → Redirect URLs**.
+3. En las plantillas de correo, envía el hash de un solo uso a Streamlit, por ejemplo:
+   `{{ .RedirectTo }}?token_hash={{ .TokenHash }}&type=email` para confirmación,
+   `type=recovery` para recuperación y `type=invite` para invitación. La aplicación valida el hash y
+   lo elimina de la URL después de procesarlo.
+4. Enlaza el directorio con `supabase link --project-ref <ref-del-proyecto>` y despliega
+   `supabase/functions/invitar-usuario` con `supabase functions deploy invitar-usuario`. Configura
+   `SUPABASE_SERVICE_ROLE_KEY` como secreto de Edge Function en Supabase; la función la usa solo en
+   servidor y nunca debe configurarse en Streamlit.
+5. Para Streamlit Community Cloud, configura en **App settings → Secrets**:
+
+   ```toml
+   SUPABASE_URL = "https://your-project-id.supabase.co"
+   SUPABASE_ANON_KEY = "your-public-anon-key"
+   SUPABASE_REDIRECT_URL = "https://your-app.streamlit.app"
+   ```
+
+El usuario `Superadministrador AREX` no se asigna durante el registro. Asígnalo de forma controlada
+desde SQL Editor después de confirmar el usuario:
+
+```sql
+update public.perfiles
+set rol_global_id = (select id from public.roles where codigo = 'superadmin_arex')
+where usuario_id = (select id from auth.users where lower(email) = lower('admin@tu-dominio.com'));
+```
+
+Las preferencias de la interfaz se guardan en `preferencias_usuario` por usuario y empresa, protegidas
+por RLS. Los `DataFrame` de Excel/CSV y las conexiones SQL existentes siguen siendo temporales y propios
+de la sesión; no se guardan como datos empresariales en Supabase. RLS protege las tablas de Supabase,
+pero no filtra automáticamente tablas externas conectadas por SQLAlchemy. Antes de vender el servicio,
+cada origen SQL debe usar credenciales limitadas a una sola empresa o migrarse a tablas Supabase con
+`empresa_id` y políticas RLS equivalentes. La sesión se conserva durante la sesión activa de Streamlit;
+si el navegador crea una sesión nueva puede ser necesario volver a iniciar sesión.
+
+Para iniciar localmente después de configurar `.env`:
+
+```powershell
+py -m pip install -r requirements.txt
+streamlit run app.py
+```
+
 ## Probar con datos
 
 1. Abre la pestaña **Datos lineal**.
@@ -80,7 +131,7 @@ Dashboard, alertas calculadas y una muestra limitada de registros. No envía el 
 
 ### Configurar la API Key
 
-Edita el archivo `.env` incluido en esta carpeta y pega tu clave de Google AI Studio:
+Configura un archivo `.env` local (puedes partir de `.env.example`) y agrega tu clave de Google AI Studio:
 
 ```env
 GEMINI_API_KEY=tu_clave_de_google
@@ -142,11 +193,12 @@ deben incluir en el repositorio ni en archivos compartidos. La conexión activa 
 en memoria durante la sesión de Streamlit.
 
 
-## Persistencia local
+## Persistencia de sesión y preferencias
 
-La aplicación conserva el DataFrame activo, su origen, el mapeo de columnas y los parámetros no sensibles de configuración en `data/estado_analizador.pkl`. Esto permite recuperar el trabajo al actualizar el navegador o reiniciar el proceso mientras el directorio `data/` permanezca disponible.
-
-Las contraseñas SQL y la API Key de Gemini no se escriben en ese archivo. Por seguridad, las contraseñas SQL deben volver a introducirse al crear una nueva sesión/conexión. En servicios de hosting con disco efímero (por ejemplo, despliegues que recrean el contenedor), se necesita montar un volumen persistente o trasladar el almacenamiento a una base de datos para conservar los datos después de reinicios o nuevos despliegues.
+Los datos cargados (DataFrames y resultados de planificación) permanecen en la sesión activa de Streamlit;
+no se guardan en archivos compartidos entre usuarios. Las preferencias de usuario y empresa se almacenan
+en `public.preferencias_usuario` de Supabase con políticas RLS. Las contraseñas SQL no se persisten y deben
+introducirse al crear una conexión. Las cargas Excel/CSV deben volver a realizarse en una sesión nueva.
 
 
 ## Tablas relacionadas

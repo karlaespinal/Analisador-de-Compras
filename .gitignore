@@ -1,6 +1,12 @@
 .env
+.env.*
+!.env.example
 .venv/
 __pycache__/
 *.py[cod]
 .streamlit/secrets.toml
 data/
+*.pem
+*service_role*
+supabase/.temp/
+supabase/.branches/
