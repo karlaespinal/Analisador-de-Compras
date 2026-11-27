@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import html
 from pathlib import Path
 
 import streamlit as st
@@ -60,6 +61,9 @@ _CSS_LOGIN = """
     font-size: 2.25rem;
     font-weight: 800;
     letter-spacing: .06em;
+    text-align: center;
+}
+.st-key-arex_auth_card [data-testid="stCaptionContainer"] {
     text-align: center;
 }
 .st-key-arex_auth_card p,
@@ -162,6 +166,139 @@ _RUTAS_IMAGEN_LOGIN = (
     Path.home() / "Downloads" / _NOMBRE_IMAGEN_LOGIN,
 )
 
+_CSS_ANIMACION_ACCESO = """
+<style>
+.arex-auth-loading {
+    position: fixed;
+    inset: 0;
+    z-index: 1000000;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    color: #EAF7FF;
+    background:
+        radial-gradient(ellipse at 50% 42%, rgba(12, 72, 119, .55), transparent 38%),
+        radial-gradient(ellipse at 15% 85%, rgba(9, 54, 91, .42), transparent 38%),
+        linear-gradient(145deg, #050B16 0%, #091426 55%, #07101F 100%);
+    font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+    animation: arex-loading-enter .45s ease both;
+}
+.arex-auth-loading::before {
+    position: absolute;
+    inset: 0;
+    background-image: radial-gradient(rgba(147, 220, 255, .42) .8px, transparent .8px);
+    background-size: 46px 46px;
+    opacity: .14;
+    content: "";
+    mask-image: radial-gradient(ellipse at center, #000 12%, transparent 76%);
+}
+.arex-auth-loading__particle {
+    position: absolute;
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: #61E5FF;
+    box-shadow: 0 0 12px 3px rgba(67, 207, 255, .52);
+    animation: arex-particle-drift 4s ease-in-out infinite alternate;
+}
+.arex-auth-loading__particle:nth-child(1) { top: 24%; left: 23%; }
+.arex-auth-loading__particle:nth-child(2) { top: 70%; left: 75%; animation-delay: -1.5s; }
+.arex-auth-loading__particle:nth-child(3) { top: 32%; left: 78%; animation-delay: -2.5s; }
+.arex-auth-loading__content {
+    position: relative;
+    display: flex;
+    width: min(90vw, 430px);
+    flex-direction: column;
+    align-items: center;
+    padding: 2rem 1.5rem;
+    text-align: center;
+}
+.arex-auth-loading__orbit {
+    position: relative;
+    display: grid;
+    width: 150px;
+    height: 150px;
+    place-items: center;
+    margin-bottom: 1.8rem;
+    border: 1px solid rgba(94, 198, 255, .2);
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(42, 153, 222, .16), rgba(7, 18, 35, .08) 67%);
+    box-shadow: 0 0 48px rgba(0, 153, 255, .13), inset 0 0 28px rgba(39, 183, 255, .08);
+}
+.arex-auth-loading__orbit::before,
+.arex-auth-loading__orbit::after {
+    position: absolute;
+    inset: -7px;
+    border: 2px solid transparent;
+    border-top-color: #57DFFF;
+    border-right-color: rgba(57, 134, 255, .82);
+    border-radius: 50%;
+    content: "";
+    filter: drop-shadow(0 0 7px rgba(60, 211, 255, .85));
+    animation: arex-orbit-spin 2.4s linear infinite;
+}
+.arex-auth-loading__orbit::after {
+    inset: 8px;
+    border-top-color: rgba(62, 139, 255, .85);
+    border-right-color: transparent;
+    border-bottom-color: rgba(73, 220, 255, .68);
+    animation-duration: 3.4s;
+    animation-direction: reverse;
+}
+.arex-auth-loading__logo {
+    color: #F4FBFF;
+    font-size: 2rem;
+    font-weight: 800;
+    letter-spacing: .16em;
+    text-shadow: 0 0 18px rgba(66, 202, 255, .58);
+}
+.arex-auth-loading__message {
+    min-height: 1.6em;
+    margin: 0;
+    color: #E8F5FF;
+    font-size: 1rem;
+    font-weight: 550;
+    letter-spacing: .015em;
+    animation: arex-message-in .35s ease both;
+}
+.arex-auth-loading__hint {
+    margin: .55rem 0 0;
+    color: #8CA9C4;
+    font-size: .78rem;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+}
+.arex-auth-loading--exit {
+    pointer-events: none;
+    animation: arex-loading-exit .6s ease .12s both;
+}
+@keyframes arex-orbit-spin { to { transform: rotate(360deg); } }
+@keyframes arex-message-in {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+@keyframes arex-loading-enter {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+@keyframes arex-loading-exit {
+    to { visibility: hidden; opacity: 0; }
+}
+@keyframes arex-particle-drift {
+    to { opacity: .35; transform: translate3d(8px, -12px, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .arex-auth-loading,
+    .arex-auth-loading *,
+    .arex-auth-loading::before {
+        animation-duration: .01ms !important;
+        animation-iteration-count: 1 !important;
+        scroll-behavior: auto !important;
+    }
+}
+</style>
+"""
+
 
 def _aplicar_estilos_login() -> None:
     ruta_imagen = next((ruta for ruta in _RUTAS_IMAGEN_LOGIN if ruta.is_file()), None)
@@ -181,6 +318,29 @@ def _aplicar_estilos_login() -> None:
 def _mostrar_marca() -> None:
     st.title("AREX")
     st.caption("Analítica empresarial segura · Acceso a tu espacio de trabajo")
+
+
+def mostrar_animacion_acceso(mensaje: str, contenedor=None, salida: bool = False):
+    """Dibuja la capa animada de carga; el CSS anima en el navegador sin bloquear Python."""
+    if contenedor is None:
+        contenedor = st.empty()
+    clase_salida = " arex-auth-loading--exit" if salida else ""
+    mensaje_seguro = html.escape(mensaje)
+    contenido = f"""{_CSS_ANIMACION_ACCESO}
+<div class="arex-auth-loading{clase_salida}" role="status" aria-live="polite">
+  <span class="arex-auth-loading__particle" aria-hidden="true"></span>
+  <span class="arex-auth-loading__particle" aria-hidden="true"></span>
+  <span class="arex-auth-loading__particle" aria-hidden="true"></span>
+  <div class="arex-auth-loading__content">
+    <div class="arex-auth-loading__orbit" aria-hidden="true">
+      <span class="arex-auth-loading__logo">AREX</span>
+    </div>
+    <p class="arex-auth-loading__message">{mensaje_seguro}</p>
+    <p class="arex-auth-loading__hint">Analítica empresarial segura</p>
+  </div>
+</div>"""
+    contenedor.markdown(contenido, unsafe_allow_html=True)
+    return contenedor
 
 
 def render(cliente) -> None:
@@ -215,6 +375,8 @@ def render(cliente) -> None:
                     if not correo.strip() or not contrasena:
                         st.error("Escribe tu correo y contraseña.")
                         return
+                    carga = st.empty()
+                    mostrar_animacion_acceso("Verificando credenciales...", carga)
                     try:
                         respuesta = cliente.auth.sign_in_with_password(
                             {"email": correo.strip().lower(), "password": contrasena}
@@ -224,12 +386,16 @@ def render(cliente) -> None:
                             getattr(usuario, "email_confirmed_at", None) or getattr(usuario, "confirmed_at", None)
                         ):
                             cliente.auth.sign_out()
+                            carga.empty()
                             st.error("Confirma tu correo antes de iniciar sesión.")
                             return
                         from auth.session import guardar_usuario_autenticado
                         guardar_usuario_autenticado(usuario)
+                        st.session_state["_auth_login_en_progreso"] = True
                         st.rerun()
                     except Exception:
+                        st.session_state.pop("_auth_login_en_progreso", None)
+                        carga.empty()
                         st.error("No se pudo iniciar sesión. Revisa tus credenciales y confirma tu correo.")
 
 

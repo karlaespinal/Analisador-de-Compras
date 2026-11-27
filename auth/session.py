@@ -16,6 +16,7 @@ CLAVES_AUTENTICACION = {
     "_supabase_cliente", "_supabase_firma", "_auth_usuario_id", "_auth_usuario",
     "_auth_empresa_id", "_auth_membresias", "_auth_rol_actual", "_auth_mensaje_confirmacion",
     "_auth_recuperacion_pendiente", "_auth_empresa_selector", "_auth_validado_en",
+    "_auth_login_en_progreso",
 }
 TTL_VALIDACION_SEGUNDOS = 300
 UMBRAL_REFRESH_SEGUNDOS = 60
@@ -303,12 +304,30 @@ def render_gate() -> bool:
         return False
 
     if not st.session_state.get("_auth_usuario_id"):
+        st.session_state.pop("_auth_login_en_progreso", None)
         login.render(cliente)
         return False
     usuario_id = st.session_state.get("_auth_usuario_id")
+    animacion_login = bool(st.session_state.get("_auth_login_en_progreso"))
+    contenedor_animacion = None
+    if animacion_login:
+        contenedor_animacion = st.empty()
+        login.mostrar_animacion_acceso("Validando permisos de acceso...", contenedor_animacion)
+
+    def finalizar_animacion_login(exito: bool = False) -> None:
+        if contenedor_animacion is not None:
+            if exito:
+                login.mostrar_animacion_acceso(
+                    "Bienvenido a AREX", contenedor_animacion, salida=True,
+                )
+            else:
+                contenedor_animacion.empty()
+        st.session_state.pop("_auth_login_en_progreso", None)
+
     try:
         token_vigente = _asegurar_token_vigente(cliente)
     except Exception:
+        finalizar_animacion_login()
         invalidar_cache_autenticacion()
         return _cerrar_sesion_invalida(cliente)
 
@@ -321,12 +340,15 @@ def render_gate() -> bool:
                 cliente, usuario_id,
             )
         except ErrorSesionAutenticacion:
+            finalizar_animacion_login()
             return _cerrar_sesion_invalida(cliente)
         except ErrorMembresiaAutenticacion:
+            finalizar_animacion_login()
             invalidar_cache_autenticacion()
             st.error("No se pudo validar la empresa asociada. Verifica que las migraciones y las políticas RLS estén aplicadas.")
             return False
         except Exception:
+            finalizar_animacion_login()
             try:
                 cliente.auth.sign_out()
             except Exception:
@@ -337,6 +359,17 @@ def render_gate() -> bool:
             login.render(cliente)
             return False
         _guardar_contexto_verificado(usuario, membresias)
+    if contenedor_animacion is not None:
+        login.mostrar_animacion_acceso("Identificando empresa...", contenedor_animacion)
     if st.session_state.pop("_auth_mensaje_confirmacion", False):
         st.success("Correo confirmado correctamente. Tu sesión está activa.")
-    return _mostrar_empresa_activa(cliente, datos_usuario["id"], membresias)
+    acceso = _mostrar_empresa_activa(cliente, datos_usuario["id"], membresias)
+    if contenedor_animacion is not None:
+        if acceso:
+            login.mostrar_animacion_acceso(
+                "Preparando tu espacio de trabajo...", contenedor_animacion,
+            )
+            finalizar_animacion_login(exito=True)
+        else:
+            finalizar_animacion_login()
+    return acceso

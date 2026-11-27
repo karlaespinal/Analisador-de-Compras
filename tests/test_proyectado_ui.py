@@ -36,6 +36,14 @@ class PruebasInterfazProyectado(unittest.TestCase):
 
         self.assertIs(config["agrupar"], True)
 
+    def test_configuracion_de_equivalencias_desactivada_por_defecto_y_conserva_eleccion(self):
+        for valor, esperado in ((None, False), (False, False), (True, True)):
+            with self.subTest(valor=valor):
+                with patch.object(proyectado.st, "session_state", {"cfg_consolidar_equivalentes": valor}):
+                    config = proyectado._config_calculo()
+
+                self.assertIs(config["consolidar_equivalentes"], esperado)
+
     def test_configuracion_usa_efectividad_segura_si_es_none_y_conserva_false(self):
         for valor, esperado in ((None, True), (False, False)):
             with self.subTest(valor=valor):
@@ -101,6 +109,7 @@ class PruebasInterfazProyectado(unittest.TestCase):
         app.session_state["cfg_efectividad"] = None
         app.session_state["cfg_efectividad_min"] = None
         app.session_state["cfg_agrupar_codigos"] = None
+        app.session_state["cfg_consolidar_equivalentes"] = None
         app.session_state["cfg_pendiente"] = None
         app.session_state["cfg_abc"] = None
         app.session_state["cfg_abc_base"] = "Unidades vendidas"
@@ -123,6 +132,10 @@ class PruebasInterfazProyectado(unittest.TestCase):
         self.assertEqual(app.session_state["cfg_seg"], 20)
         self.assertEqual(app.session_state["cfg_servicio"], 95)
         self.assertIs(app.session_state["cfg_agrupar_codigos"], True)
+        self.assertIs(app.session_state["cfg_consolidar_equivalentes"], False)
+        self.assertTrue(any(
+            elemento.label == "Consolidar códigos equivalentes" for elemento in app.checkbox
+        ))
         self.assertIs(app.session_state["cfg_efectividad"], True)
         self.assertIs(app.session_state["cfg_pendiente"], True)
         self.assertIs(app.session_state["cfg_transito_stock"], False)

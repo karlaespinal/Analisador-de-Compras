@@ -79,7 +79,7 @@ def _construir_preferencias() -> dict:
         "bd_mysql_usuario", "bd_mysql_extra", "bd_oracle_host", "bd_oracle_puerto",
         "bd_oracle_nombre", "bd_oracle_usuario", "bd_oracle_extra", "cfg_empresa",
         "cfg_moneda", "cfg_leadtime", "cfg_seg", "cfg_servicio", "cfg_hist",
-        "cfg_agrupar_codigos", "cfg_efectividad", "cfg_efectividad_min", "cfg_pendiente",
+        "cfg_agrupar_codigos", "cfg_consolidar_equivalentes", "cfg_efectividad", "cfg_efectividad_min", "cfg_pendiente",
         "cfg_abc", "cfg_abc_base", "cfg_abc_origen", "cfg_transito_stock", "ui_tema",
         "integracion_plantillas", "integracion_historial",
     )
@@ -193,6 +193,9 @@ def iniciar_estado() -> None:
     st.session_state["cfg_agrupar_codigos"] = normalizar_booleano(
         st.session_state.get("cfg_agrupar_codigos"), predeterminado=True
     )
+    st.session_state["cfg_consolidar_equivalentes"] = normalizar_booleano(
+        st.session_state.get("cfg_consolidar_equivalentes"), predeterminado=False
+    )
     st.session_state["cfg_efectividad"] = normalizar_booleano(
         st.session_state.get("cfg_efectividad"), predeterminado=True
     )
@@ -220,6 +223,7 @@ def iniciar_estado() -> None:
     if pendientes:
         parametros_proyectado = {
             "cfg_leadtime", "cfg_seg", "cfg_servicio", "cfg_hist", "cfg_agrupar_codigos",
+            "cfg_consolidar_equivalentes",
             "cfg_efectividad", "cfg_efectividad_min",
             "cfg_pendiente", "cfg_transito_stock", "cfg_abc", "cfg_abc_base", "cfg_abc_origen",
         }

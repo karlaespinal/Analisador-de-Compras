@@ -57,6 +57,13 @@ class PruebasPersistenciaPreferencias(unittest.TestCase):
 
         self.assertEqual(len(cliente.escrituras), 1)
 
+    def test_preferencias_persisten_la_opcion_de_consolidar_equivalencias(self):
+        estado_sesion = {"cfg_consolidar_equivalentes": True}
+        with patch.object(estado.st, "session_state", estado_sesion):
+            preferencias = estado._construir_preferencias()
+
+        self.assertIs(preferencias["cfg_consolidar_equivalentes"], True)
+
     def test_cinco_cambios_rapidos_se_guarda_el_valor_final_en_el_siguiente_rerun(self):
         cliente = ClientePreferenciasFalso()
         estado_sesion = self._estado(cliente, _estado_inicializado=True, cfg_hist=12)

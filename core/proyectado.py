@@ -1,10 +1,12 @@
 """Motor de cálculo de sugeridos de compra para la vista Proyectado."""
 from __future__ import annotations
 
+import re
+
 import numpy as np
 import pandas as pd
 
-from core.parametros import normalizar_meses_historico
+from core.parametros import normalizar_booleano, normalizar_meses_historico
 
 
 def _num(serie: pd.Series | None, index) -> pd.Series:
@@ -36,6 +38,108 @@ def _abc(valores: pd.Series) -> pd.Series:
     etiquetas.loc[acumulado.index[(anterior < 0.80) & (acumulado > 0.80)]] = "A"
     etiquetas.loc[acumulado.index[(anterior < 0.95) & (acumulado > 0.95)]] = "B"
     return etiquetas
+
+
+def _clase_abc(valor) -> str | None:
+    if valor is None or pd.isna(valor):
+        return None
+    coincidencia = re.search(r"(?<![A-Z])([ABC])(?![A-Z])", str(valor).strip().upper())
+    return coincidencia.group(1) if coincidencia else None
+
+
+def _datos_representante(datos: pd.DataFrame, mapeo: dict, cfg: dict,
+                         ventas_cols: list[str]) -> tuple[pd.Series, pd.Series, pd.Series]:
+    if ventas_cols:
+        ventas = datos[ventas_cols].apply(pd.to_numeric, errors="coerce").fillna(0).clip(lower=0).sum(axis=1)
+    else:
+        ventas = pd.to_numeric(datos["Venta promedio origen"], errors="coerce").fillna(0).clip(lower=0)
+
+    columna_abc = mapeo.get("abc_sistema")
+    clases_sistema = None
+    originales = None
+    if cfg.get("abc_origen") == "Sistema" and columna_abc in datos.columns:
+        originales = datos[columna_abc].astype("string")
+        clases_sistema = originales.map(_clase_abc)
+        if clases_sistema.notna().all():
+            prioridad = clases_sistema.map({"A": 0, "B": 1, "C": 2}).astype(int)
+            return prioridad, originales.astype(str), ventas
+
+    valor_abc = ventas
+    if cfg.get("abc_base") == "Rentabilidad":
+        margen = (datos["Precio de venta"] - datos["Costo unitario"]).clip(lower=0)
+        valor_abc = margen * ventas
+        if (datos["Precio de venta"] <= 0).all():
+            valor_abc = ventas
+    calculada = _abc(valor_abc).astype("object")
+    clases = calculada.copy()
+    visualizadas = calculada.copy()
+    if clases_sistema is not None:
+        validas = clases_sistema.notna()
+        clases.loc[validas] = clases_sistema.loc[validas]
+        visualizadas.loc[validas] = originales.loc[validas].astype(str)
+    prioridad = clases.map({"A": 0, "B": 1, "C": 2}).fillna(3).astype(int)
+    return prioridad, visualizadas, ventas
+
+
+def _consolidar_equivalencias(datos: pd.DataFrame, mapeo: dict, cfg: dict,
+                              ventas_cols: list[str], columnas_suma: list[str]) -> pd.DataFrame:
+    """Agrupa por un identificador explícito y conserva como referencia el mejor artículo."""
+    columna_grupo = mapeo.get("similar")
+    if not columna_grupo or columna_grupo not in datos.columns:
+        return datos
+    grupos_normalizados = datos[columna_grupo].astype("string").str.strip().str.casefold()
+    if not (grupos_normalizados.notna() & grupos_normalizados.ne("")).any():
+        return datos
+
+    prioridad, categorias, volumen = _datos_representante(datos, mapeo, cfg, ventas_cols)
+    ids_validos = grupos_normalizados.notna() & grupos_normalizados.ne("")
+    cantidades_grupo = grupos_normalizados.loc[ids_validos].value_counts(sort=False)
+    repetidos = ids_validos & grupos_normalizados.map(cantidades_grupo).gt(1)
+    filas_simples = datos.loc[~repetidos].copy()
+    filas_simples["Código similar"] = filas_simples[columna_grupo]
+    filas_simples["Código representativo"] = filas_simples["Código"].astype(str)
+    filas_simples["Categoría ABC representativa"] = categorias.loc[filas_simples.index].astype(str)
+    filas_simples["Códigos equivalentes"] = filas_simples["Código"].astype(str)
+    filas_simples["Cantidad de códigos equivalentes"] = 1
+    if not repetidos.any():
+        return filas_simples.reset_index(drop=True)
+
+    consolidados = []
+    grupos_repetidos = grupos_normalizados.loc[repetidos].groupby(
+        grupos_normalizados.loc[repetidos], sort=False,
+    ).groups
+    columna_orden = "__arex_orden_original__"
+    while columna_orden in datos.columns:
+        columna_orden += "_"
+    for indices in grupos_repetidos.values():
+        grupo = datos.loc[indices]
+        candidatos = pd.DataFrame({
+            "prioridad": prioridad.loc[indices],
+            "ventas": volumen.loc[indices],
+            "orden": range(len(indices)),
+        }, index=indices)
+        indice_representante = candidatos.sort_values(
+            ["prioridad", "ventas", "orden"], ascending=[True, False, True], kind="stable",
+        ).index[0]
+        representante = grupo.loc[indice_representante].to_dict()
+        for columna in columnas_suma:
+            if columna in grupo.columns and columna not in {"Código", columna_grupo}:
+                representante[columna] = pd.to_numeric(
+                    grupo[columna], errors="coerce",
+                ).fillna(0).clip(lower=0).sum()
+
+        codigos = list(dict.fromkeys(grupo["Código"].astype(str).tolist()))
+        codigo_representante = str(representante["Código"])
+        representante["Código similar"] = representante.get(columna_grupo)
+        representante["Código representativo"] = codigo_representante
+        representante["Categoría ABC representativa"] = str(categorias.loc[indice_representante])
+        representante["Códigos equivalentes"] = ", ".join(codigos)
+        representante["Cantidad de códigos equivalentes"] = len(codigos)
+        representante[columna_orden] = min(indices)
+        consolidados.append(representante)
+    filas_simples[columna_orden] = filas_simples.index
+    filas_simples = pd.concat([filas_simples, pd.DataFrame(consolidados)], ignore_index=True, sort=False)
+    return filas_simples.sort_values(columna_orden, kind="stable").drop(columns=columna_orden).reset_index(drop=True)
 
 
 def _tendencia_ventas(matriz: pd.DataFrame) -> tuple[pd.Series, pd.Series, pd.Series]:
@@ -202,12 +306,45 @@ def calcular_proyectado(df: pd.DataFrame, mapeo: dict, cfg: dict) -> pd.DataFram
         datos[nombre] = pd.to_numeric(datos[nombre], errors="coerce").fillna(0).clip(lower=0)
 
     suma_cols = ["Stock actual", "Stock en tránsito", "Compras abiertas", "Pendiente de despacho", "Venta promedio origen", "Predicción origen"] + ventas_cols
+    columna_similar = mapeo.get("similar")
+    consolidar_equivalentes = (
+        normalizar_booleano(cfg.get("consolidar_equivalentes"), predeterminado=False)
+        and columna_similar in datos.columns
+    )
+    if consolidar_equivalentes:
+        identificadores = datos[columna_similar].astype("string").str.strip()
+        consolidar_equivalentes = bool((identificadores.notna() & identificadores.ne("")).any())
+    if consolidar_equivalentes:
+        for rol in ("stock", "transito", "compra", "pendiente_despacho", "venta_prom", "prediccion"):
+            columna = mapeo.get(rol)
+            if columna and columna in datos.columns and columna not in suma_cols:
+                datos[columna] = pd.to_numeric(datos[columna], errors="coerce").fillna(0).clip(lower=0)
+                suma_cols.append(columna)
+
     if cfg.get("agrupar", True):
         # Datos de referencia (mínimo, máximo, proveedor, precios) se conservan como primer valor.
-        agregacion = {c: ("sum" if c in suma_cols else "first") for c in datos.columns if c != "Código"}
+        claves_agrupacion = ["Código"]
+        columna_temporal_equivalencia = None
+        if consolidar_equivalentes:
+            columna_temporal_equivalencia = "__arex_grupo_equivalencia__"
+            while columna_temporal_equivalencia in datos.columns:
+                columna_temporal_equivalencia += "_"
+            datos[columna_temporal_equivalencia] = (
+                datos[columna_similar].astype("string").str.strip().str.casefold().fillna("")
+            )
+            claves_agrupacion.append(columna_temporal_equivalencia)
+        agregacion = {
+            c: ("sum" if c in suma_cols else "first")
+            for c in datos.columns if c not in claves_agrupacion
+        }
         if "Fecha prev. de llegada" in agregacion:
             agregacion["Fecha prev. de llegada"] = "min"  # la llegada más próxima del grupo
-        datos = datos.groupby("Código", as_index=False, dropna=False).agg(agregacion)
+        datos = datos.groupby(claves_agrupacion, as_index=False, dropna=False).agg(agregacion)
+        if columna_temporal_equivalencia:
+            datos = datos.drop(columns=columna_temporal_equivalencia)
+
+    if consolidar_equivalentes:
+        datos = _consolidar_equivalencias(datos, mapeo, cfg, ventas_cols, suma_cols)
 
     if ventas_cols:
         matriz = datos[ventas_cols].apply(pd.to_numeric, errors="coerce").fillna(0).clip(lower=0)

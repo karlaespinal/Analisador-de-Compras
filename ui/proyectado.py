@@ -79,6 +79,7 @@ def _fuente() -> pd.DataFrame | None:
 def _mapeo(df):
     roles = {
         "codigo": "Código", "descripcion": "Descripción", "stock": "Stock actual",
+        "similar": "Código similar (grupo de equivalencia)",
         "transito": "Tránsito", "compra": "Compras abiertas / ordenadas (informativo)",
         "pendiente_despacho": "Pendiente de despacho", "min_pedido_proveedor": "Mínimo por proveedor",
         "multiplo_proveedor": "Múltiplo del proveedor", "minimo": "Stock mínimo",
@@ -166,6 +167,9 @@ def _dialogo_parametros() -> None:
     st.session_state["cfg_agrupar_codigos"] = normalizar_booleano(
         st.session_state.get("cfg_agrupar_codigos"), predeterminado=True
     )
+    st.session_state["cfg_consolidar_equivalentes"] = normalizar_booleano(
+        st.session_state.get("cfg_consolidar_equivalentes"), predeterminado=False
+    )
     st.session_state["cfg_efectividad"] = normalizar_booleano(
         st.session_state.get("cfg_efectividad"), predeterminado=True
     )
@@ -192,6 +196,11 @@ def _dialogo_parametros() -> None:
     st.checkbox("Agrupar por códigos repetidos", value=True, key="cfg_agrupar_codigos",
                 on_change=recalcular_proyectado_actual,
                 help="Consolida por código y suma stock, tránsito, compras y ventas mensuales.")
+    st.checkbox(
+        "Consolidar códigos equivalentes", value=False, key="cfg_consolidar_equivalentes",
+        on_change=recalcular_proyectado_actual,
+        help="Agrupa solo los artículos que comparten el valor asignado a Código similar; el representante se elige por ABC y ventas.",
+    )
     st.caption("El stock mínimo/máximo, el mínimo de pedido y el múltiplo se toman de las columnas mapeadas por artículo.")
     st.checkbox("Evaluar efectividad de ventas", value=True, key="cfg_efectividad",
                 on_change=recalcular_proyectado_actual)
@@ -219,6 +228,9 @@ def _config_calculo():
     return {
         "agrupar": normalizar_booleano(
             st.session_state.get("cfg_agrupar_codigos"), predeterminado=True
+        ),
+        "consolidar_equivalentes": normalizar_booleano(
+            st.session_state.get("cfg_consolidar_equivalentes"), predeterminado=False
         ),
         "usar_efectividad": normalizar_booleano(
             st.session_state.get("cfg_efectividad"), predeterminado=True
@@ -296,6 +308,14 @@ def _mostrar_resultado(df):
     st.session_state["proy_datos_fuente"] = df
     cfg = _config_calculo()
     mapeo_actual = dict(st.session_state.get("proy_mapeo", {}))
+    if cfg["consolidar_equivalentes"]:
+        columna_similar = mapeo_actual.get("similar")
+        if not columna_similar or columna_similar not in df.columns:
+            st.warning("Para consolidar equivalencias, asigna la columna «Código similar» en la sección de mapeo. Mientras tanto, los artículos se analizarán por separado.")
+        else:
+            ids_equivalencia = df[columna_similar].astype("string").str.strip()
+            if not (ids_equivalencia.notna() & ids_equivalencia.ne("")).any():
+                st.warning("La columna «Código similar» no contiene identificadores; no se agruparán artículos.")
     firma = _firma_calculo(df, mapeo_actual, cfg)
     base_cache = st.session_state.get("proy_resultado_base")
     try:
