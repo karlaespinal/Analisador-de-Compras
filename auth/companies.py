@@ -5,7 +5,7 @@ import pandas as pd
 import streamlit as st
 
 
-def obtener_membresias(cliente, usuario_id: str) -> list[dict]:
+def _obtener_membresias_tablas(cliente, usuario_id: str) -> list[dict]:
     respuesta = cliente.table("empresa_usuarios").select(
         "empresa_id, rol_id, activo, empresas!inner(id, nombre, nombre_comercial, pais), roles!inner(id, codigo, nombre)"
     ).eq("usuario_id", usuario_id).eq("activo", True).execute()
@@ -38,6 +38,56 @@ def obtener_membresias(cliente, usuario_id: str) -> list[dict]:
         }
         for empresa in (empresas_resp.data or [])
     ]
+
+
+def _normalizar_contexto_rpc(datos) -> list[dict] | None:
+    if isinstance(datos, list) and len(datos) == 1 and isinstance(datos[0], dict):
+        datos = datos[0]
+    if not isinstance(datos, dict) or not isinstance(datos.get("membresias"), list):
+        return None
+    membresias = [
+        fila for fila in datos["membresias"]
+        if isinstance(fila, dict) and fila.get("activo") is True
+        and isinstance(fila.get("empresa"), dict) and isinstance(fila.get("rol"), dict)
+    ]
+    rol_global = datos.get("rol_global")
+    if not isinstance(rol_global, dict) or rol_global.get("codigo") != "superadmin_arex":
+        return membresias
+
+    empresas = datos.get("empresas")
+    if not isinstance(empresas, list):
+        return None
+    return [
+        {
+            "empresa_id": empresa["id"],
+            "rol_id": rol_global["id"],
+            "activo": True,
+            "empresa": empresa,
+            "rol": rol_global,
+        }
+        for empresa in empresas
+        if isinstance(empresa, dict) and empresa.get("id")
+    ]
+
+
+def obtener_membresias(cliente, usuario_id: str) -> list[dict]:
+    """Obtiene contexto con una RPC RLS; usa las consultas anteriores si no está disponible."""
+    try:
+        respuesta = cliente.rpc("obtener_contexto_usuario").execute()
+        membresias = _normalizar_contexto_rpc(respuesta.data)
+        if membresias is not None:
+            return membresias
+    except Exception:
+        pass
+    return _obtener_membresias_tablas(cliente, usuario_id)
+
+
+def _revalidar_administrador(cliente, empresa_id: str) -> bool:
+    from auth.session import revalidar_contexto_actual
+
+    return revalidar_contexto_actual(
+        cliente, empresa_id, roles_permitidos={"admin_empresa", "superadmin_arex"},
+    )
 
 
 def render_gestion_equipo() -> None:
@@ -95,6 +145,8 @@ def render_gestion_equipo() -> None:
         if invitar:
             if "@" not in correo.strip():
                 st.error("Escribe un correo electrónico válido.")
+            elif not _revalidar_administrador(cliente, empresa_id):
+                st.error("Tu permiso de administrador ya no está vigente. Actualiza la sesión y vuelve a intentar.")
             else:
                 try:
                     cliente.functions.invoke(
@@ -119,6 +171,8 @@ def render_gestion_equipo() -> None:
         if agregar:
             if "@" not in correo_existente.strip():
                 st.error("Escribe un correo electrónico válido.")
+            elif not _revalidar_administrador(cliente, empresa_id):
+                st.error("Tu permiso de administrador ya no está vigente. Actualiza la sesión y vuelve a intentar.")
             else:
                 try:
                     cliente.rpc("administrar_miembro_empresa", {
@@ -157,6 +211,8 @@ def render_gestion_equipo() -> None:
                 perfil = perfiles.get(usuario_id, {})
                 if not perfil.get("email"):
                     st.error("No se pudo resolver el correo del usuario seleccionado.")
+                elif not _revalidar_administrador(cliente, empresa_id):
+                    st.error("Tu permiso de administrador ya no está vigente. Actualiza la sesión y vuelve a intentar.")
                 else:
                     try:
                         cliente.rpc("administrar_miembro_empresa", {

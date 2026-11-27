@@ -1,6 +1,12 @@
 """Validación de sesión, correo confirmado y empresa activa."""
 from __future__ import annotations
 
+import base64
+import binascii
+import json
+import math
+import time
+
 import streamlit as st
 
 from auth import companies, login, logout, password_reset
@@ -9,8 +15,18 @@ from database.supabase_client import obtener_cliente_supabase
 CLAVES_AUTENTICACION = {
     "_supabase_cliente", "_supabase_firma", "_auth_usuario_id", "_auth_usuario",
     "_auth_empresa_id", "_auth_membresias", "_auth_rol_actual", "_auth_mensaje_confirmacion",
-    "_auth_recuperacion_pendiente", "_auth_empresa_selector",
+    "_auth_recuperacion_pendiente", "_auth_empresa_selector", "_auth_validado_en",
 }
+TTL_VALIDACION_SEGUNDOS = 300
+UMBRAL_REFRESH_SEGUNDOS = 60
+
+
+class ErrorSesionAutenticacion(RuntimeError):
+    """El token no representa a un usuario confirmado en la sesión actual."""
+
+
+class ErrorMembresiaAutenticacion(RuntimeError):
+    """No se pudo consultar el contexto de empresa sujeto a RLS."""
 
 
 def _valor(usuario, nombre: str, defecto=None):
@@ -29,6 +45,97 @@ def _usuario_dict(usuario) -> dict:
     }
 
 
+def _expiracion_token(token: str) -> float | None:
+    try:
+        segmentos = token.split(".")
+        if len(segmentos) != 3:
+            return None
+        payload = segmentos[1]
+        payload += "=" * (-len(payload) % 4)
+        datos = json.loads(base64.urlsafe_b64decode(payload.encode("ascii")))
+        if not isinstance(datos, dict):
+            return None
+        expiracion = datos.get("exp")
+        if isinstance(expiracion, bool) or not isinstance(expiracion, (int, float)):
+            return None
+        return float(expiracion) if math.isfinite(expiracion) else None
+    except (ValueError, TypeError, UnicodeError, binascii.Error, json.JSONDecodeError):
+        return None
+
+
+def _sesion_auth(cliente):
+    try:
+        respuesta = cliente.auth.get_session()
+    except Exception:
+        return None
+    return _valor(respuesta, "session") or respuesta
+
+
+def _asegurar_token_vigente(cliente) -> bool:
+    sesion = _sesion_auth(cliente)
+    token = _valor(sesion, "access_token")
+    if not isinstance(token, str):
+        return False
+    expiracion = _expiracion_token(token)
+    if expiracion is None:
+        return False
+    if expiracion - time.time() >= UMBRAL_REFRESH_SEGUNDOS:
+        return True
+
+    respuesta = cliente.auth.refresh_session()
+    sesion_nueva = _valor(respuesta, "session") or _sesion_auth(cliente)
+    token_nuevo = _valor(sesion_nueva, "access_token")
+    expiracion_nueva = _expiracion_token(token_nuevo) if isinstance(token_nuevo, str) else None
+    if expiracion_nueva is None or expiracion_nueva <= time.time():
+        raise RuntimeError("No se pudo renovar la sesión de autenticación.")
+    return True
+
+
+def invalidar_cache_autenticacion() -> None:
+    for clave in ("_auth_validado_en", "_auth_membresias"):
+        st.session_state.pop(clave, None)
+
+
+def _cache_autenticacion_valida(usuario_id: str) -> bool:
+    validado_en = st.session_state.get("_auth_validado_en")
+    usuario = st.session_state.get("_auth_usuario")
+    membresias = st.session_state.get("_auth_membresias")
+    if not isinstance(validado_en, (int, float)):
+        return False
+    edad = time.monotonic() - validado_en
+    return (
+        0 <= edad < TTL_VALIDACION_SEGUNDOS
+        and isinstance(usuario, dict) and usuario.get("id") == usuario_id
+        and isinstance(membresias, list)
+    )
+
+
+def _guardar_contexto_verificado(usuario, membresias: list[dict]) -> dict:
+    datos_usuario = _usuario_dict(usuario)
+    guardar_usuario_autenticado(usuario)
+    st.session_state["_auth_membresias"] = membresias
+    st.session_state["_auth_validado_en"] = time.monotonic()
+    return datos_usuario
+
+
+def _obtener_contexto_verificado(cliente, usuario_id_esperado: str | None = None):
+    try:
+        respuesta = cliente.auth.get_user()
+    except Exception as exc:
+        raise ErrorSesionAutenticacion("No se pudo validar la sesión actual.") from exc
+    usuario = getattr(respuesta, "user", None)
+    datos_usuario = _usuario_dict(usuario) if usuario else {}
+    if not usuario or not datos_usuario["email_confirmado"]:
+        raise ErrorSesionAutenticacion("La cuenta no tiene correo confirmado.")
+    if usuario_id_esperado and datos_usuario["id"] != usuario_id_esperado:
+        raise ErrorSesionAutenticacion("La sesión pertenece a otro usuario.")
+    try:
+        membresias = companies.obtener_membresias(cliente, datos_usuario["id"])
+    except Exception as exc:
+        raise ErrorMembresiaAutenticacion("No se pudo consultar las membresías.") from exc
+    return usuario, datos_usuario, membresias
+
+
 def limpiar_datos_aplicacion() -> None:
     """Descarta datos y motores del tenant anterior, pero conserva la sesión Auth."""
     for engine in st.session_state.get("bd_engines", {}).values():
@@ -39,6 +146,7 @@ def limpiar_datos_aplicacion() -> None:
     for clave in list(st.session_state):
         if clave not in CLAVES_AUTENTICACION:
             st.session_state.pop(clave, None)
+    invalidar_cache_autenticacion()
 
 
 def guardar_usuario_autenticado(usuario) -> None:
@@ -50,12 +158,14 @@ def guardar_usuario_autenticado(usuario) -> None:
     st.session_state["_auth_usuario"] = datos
 
 
-def _mostrar_empresa_activa(cliente, usuario_id: str) -> bool:
-    try:
-        membresias = companies.obtener_membresias(cliente, usuario_id)
-    except Exception:
-        st.error("No se pudo validar la empresa asociada. Verifica que las migraciones y las políticas RLS estén aplicadas.")
-        return False
+def _mostrar_empresa_activa(cliente, usuario_id: str, membresias: list[dict] | None = None) -> bool:
+    if membresias is None:
+        try:
+            membresias = companies.obtener_membresias(cliente, usuario_id)
+        except Exception:
+            invalidar_cache_autenticacion()
+            st.error("No se pudo validar la empresa asociada. Verifica que las migraciones y las políticas RLS estén aplicadas.")
+            return False
     if not membresias:
         if st.session_state.get("_auth_empresa_id") is not None:
             limpiar_datos_aplicacion()
@@ -91,10 +201,31 @@ def _mostrar_empresa_activa(cliente, usuario_id: str) -> bool:
 
     if anterior != seleccionada:
         if anterior is not None:
+            try:
+                _asegurar_token_vigente(cliente)
+                usuario, datos_usuario, membresias = _obtener_contexto_verificado(
+                    cliente, usuario_id,
+                )
+            except Exception:
+                invalidar_cache_autenticacion()
+                st.error("No se pudo revalidar el acceso a la empresa seleccionada.")
+                return False
+            membresia_seleccionada = next(
+                (item for item in membresias if item["empresa"].get("id") == seleccionada), None,
+            )
+            if membresia_seleccionada is None:
+                invalidar_cache_autenticacion()
+                st.error("La empresa seleccionada ya no está autorizada.")
+                return False
             limpiar_datos_aplicacion()
+            _guardar_contexto_verificado(usuario, membresias)
+            st.session_state["_auth_usuario"] = datos_usuario
+        else:
+            membresia_seleccionada = next(
+                item for item in membresias if item["empresa"].get("id") == seleccionada
+            )
         st.session_state["_auth_empresa_id"] = seleccionada
-        membresia = next(item for item in membresias if item["empresa"]["id"] == seleccionada)
-        st.session_state["_auth_rol_actual"] = membresia["rol"]["codigo"]
+        st.session_state["_auth_rol_actual"] = membresia_seleccionada["rol"]["codigo"]
         if anterior is not None:
             st.rerun()
     else:
@@ -104,6 +235,46 @@ def _mostrar_empresa_activa(cliente, usuario_id: str) -> bool:
     if st.sidebar.button("Cerrar sesión", key="auth_cerrar_sesion", use_container_width=True):
         logout.cerrar_sesion(cliente)
     return True
+
+
+def revalidar_contexto_actual(
+    cliente, empresa_id: str, roles_permitidos: set[str] | None = None,
+) -> bool:
+    """Reconsulta usuario y membresía antes de ejecutar una acción sensible."""
+    usuario_id = st.session_state.get("_auth_usuario_id")
+    if not usuario_id or st.session_state.get("_auth_empresa_id") != empresa_id:
+        invalidar_cache_autenticacion()
+        return False
+    try:
+        _asegurar_token_vigente(cliente)
+        usuario, _, membresias = _obtener_contexto_verificado(cliente, usuario_id)
+    except Exception:
+        invalidar_cache_autenticacion()
+        return False
+
+    datos_usuario = _guardar_contexto_verificado(usuario, membresias)
+    st.session_state["_auth_usuario"] = datos_usuario
+    membresia = next(
+        (item for item in membresias if item["empresa"].get("id") == empresa_id), None,
+    )
+    if membresia is None:
+        st.session_state.pop("_auth_rol_actual", None)
+        return False
+    rol = membresia["rol"].get("codigo")
+    st.session_state["_auth_rol_actual"] = rol
+    return roles_permitidos is None or rol in roles_permitidos
+
+
+def _cerrar_sesion_invalida(cliente) -> bool:
+    try:
+        cliente.auth.sign_out()
+    except Exception:
+        pass
+    limpiar_datos_aplicacion()
+    for clave in CLAVES_AUTENTICACION - {"_supabase_cliente", "_supabase_firma"}:
+        st.session_state.pop(clave, None)
+    login.render(cliente)
+    return False
 
 
 def render_gate() -> bool:
@@ -134,24 +305,38 @@ def render_gate() -> bool:
     if not st.session_state.get("_auth_usuario_id"):
         login.render(cliente)
         return False
+    usuario_id = st.session_state.get("_auth_usuario_id")
     try:
-        respuesta = cliente.auth.get_user()
-        usuario = getattr(respuesta, "user", None)
-        datos_usuario = _usuario_dict(usuario) if usuario else {}
-        if not usuario or not datos_usuario["email_confirmado"]:
-            raise RuntimeError("La cuenta no tiene correo confirmado.")
+        token_vigente = _asegurar_token_vigente(cliente)
     except Exception:
-        try:
-            cliente.auth.sign_out()
-        except Exception:
-            pass
-        limpiar_datos_aplicacion()
-        for clave in CLAVES_AUTENTICACION - {"_supabase_cliente", "_supabase_firma"}:
-            st.session_state.pop(clave, None)
-        login.render(cliente)
-        return False
+        invalidar_cache_autenticacion()
+        return _cerrar_sesion_invalida(cliente)
 
-    guardar_usuario_autenticado(usuario)
+    if token_vigente and _cache_autenticacion_valida(usuario_id):
+        datos_usuario = st.session_state["_auth_usuario"]
+        membresias = st.session_state["_auth_membresias"]
+    else:
+        try:
+            usuario, datos_usuario, membresias = _obtener_contexto_verificado(
+                cliente, usuario_id,
+            )
+        except ErrorSesionAutenticacion:
+            return _cerrar_sesion_invalida(cliente)
+        except ErrorMembresiaAutenticacion:
+            invalidar_cache_autenticacion()
+            st.error("No se pudo validar la empresa asociada. Verifica que las migraciones y las políticas RLS estén aplicadas.")
+            return False
+        except Exception:
+            try:
+                cliente.auth.sign_out()
+            except Exception:
+                pass
+            limpiar_datos_aplicacion()
+            for clave in CLAVES_AUTENTICACION - {"_supabase_cliente", "_supabase_firma"}:
+                st.session_state.pop(clave, None)
+            login.render(cliente)
+            return False
+        _guardar_contexto_verificado(usuario, membresias)
     if st.session_state.pop("_auth_mensaje_confirmacion", False):
         st.success("Correo confirmado correctamente. Tu sesión está activa.")
-    return _mostrar_empresa_activa(cliente, datos_usuario["id"])
+    return _mostrar_empresa_activa(cliente, datos_usuario["id"], membresias)

@@ -5,6 +5,9 @@ import streamlit as st
 
 
 def cerrar_sesion(cliente) -> None:
+    from auth.session import invalidar_cache_autenticacion
+
+    invalidar_cache_autenticacion()
     try:
         cliente.auth.sign_out()
     except Exception:
