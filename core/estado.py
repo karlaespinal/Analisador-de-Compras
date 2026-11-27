@@ -6,6 +6,8 @@ Los callbacks se ejecutan antes de redibujar la página, así que cualquier pest
 from __future__ import annotations
 
 import json
+import hashlib
+import time
 from pathlib import Path
 
 import streamlit as st
@@ -19,6 +21,7 @@ CLAVES_FILTRO = ("f_proc", "f_grupo", "f_prov")
 
 
 ARCHIVO_PERSISTENCIA = Path(__file__).resolve().parents[1] / "data" / "estado_analizador.json"
+INTERVALO_GUARDADO_PREFERENCIAS_SEGUNDOS = 2
 
 
 def _restaurar_estado() -> dict:
@@ -50,57 +53,101 @@ def _serializar_valor(valor):
     if hasattr(valor, "item"):
         return valor.item()
     if isinstance(valor, (set, frozenset)):
-        return list(valor)
+        return sorted(valor, key=repr)
     raise TypeError(f"Tipo de configuración no serializable: {type(valor).__name__}")
+
+
+def _construir_preferencias() -> dict:
+    claves = (
+        "proy_nombre", "proy_mapeo", "proy_origen", "map_codigo", "map_descripcion",
+        "map_grupo", "map_similar", "map_procedencia", "map_pais", "map_proveedor",
+        "map_leadtime", "map_costo", "map_stock", "map_compra", "map_pendiente_despacho",
+        "map_min_pedido_proveedor", "map_multiplo_proveedor", "map_precio_venta",
+        "map_abc_sistema", "map_marca", "map_numero_interno", "map_fecha_llegada",
+        "map_descripcion_en", "map_transito", "map_minimo", "map_maximo", "map_venta_prom",
+        "map_prediccion", "map_tendencia", "map_sugerido", "map_fecha_venta",
+        "map_unidades_venta", "map_ventas_ultimo", "map_ventas_actual",
+        "bd_postgresql_host", "bd_postgresql_puerto", "bd_postgresql_nombre",
+        "bd_postgresql_usuario", "bd_postgresql_extra", "bd_sql_server_host",
+        "bd_sql_server_puerto", "bd_sql_server_nombre", "bd_sql_server_usuario",
+        "bd_sql_server_extra", "bd_mysql_host", "bd_mysql_puerto", "bd_mysql_nombre",
+        "bd_mysql_usuario", "bd_mysql_extra", "bd_oracle_host", "bd_oracle_puerto",
+        "bd_oracle_nombre", "bd_oracle_usuario", "bd_oracle_extra", "cfg_empresa",
+        "cfg_moneda", "cfg_leadtime", "cfg_seg", "cfg_servicio", "cfg_hist",
+        "cfg_agrupar_codigos", "cfg_efectividad", "cfg_efectividad_min", "cfg_pendiente",
+        "cfg_abc", "cfg_abc_base", "cfg_abc_origen", "cfg_transito_stock", "ui_tema",
+    )
+    datos = {clave: st.session_state.get(clave) for clave in claves}
+    prefijos_dashboard = (
+        "dash_fuente_", "dash_integrar_", "dash_llave_", "dash_map_",
+        "dash_periodo_ventas", "dash_sql_", "dash_excel_hoja_",
+    )
+    datos.update({
+        clave: st.session_state[clave] for clave in st.session_state
+        if clave.startswith(prefijos_dashboard)
+    })
+    return datos
+
+
+def _persistir_preferencias(serializado: str) -> None:
+    cliente = st.session_state.get("_supabase_cliente")
+    usuario_id = st.session_state.get("_auth_usuario_id")
+    empresa_id = st.session_state.get("_auth_empresa_id")
+    if cliente is not None and usuario_id and empresa_id:
+        cliente.table("preferencias_usuario").upsert({
+            "usuario_id": usuario_id,
+            "empresa_id": empresa_id,
+            "preferencias": json.loads(serializado),
+        }, on_conflict="usuario_id,empresa_id").execute()
+        return
+
+    ARCHIVO_PERSISTENCIA.parent.mkdir(parents=True, exist_ok=True)
+    temporal = ARCHIVO_PERSISTENCIA.with_suffix(".tmp")
+    temporal.write_text(serializado, encoding="utf-8")
+    temporal.replace(ARCHIVO_PERSISTENCIA)
 
 
 def guardar_estado_persistente() -> None:
     """Persiste preferencias pequeñas; los datos tabulares permanecen en la sesión."""
     try:
-        datos = {
-            clave: st.session_state.get(clave)
-            for clave in ("proy_nombre", "proy_mapeo", "proy_origen", "map_codigo", "map_descripcion",
-                          "map_grupo", "map_similar", "map_procedencia", "map_pais",
-                          "map_proveedor", "map_leadtime", "map_costo", "map_stock", "map_compra", "map_pendiente_despacho", "map_min_pedido_proveedor", "map_multiplo_proveedor",
-                          "map_precio_venta", "map_abc_sistema", "map_marca", "map_numero_interno", "map_fecha_llegada", "map_descripcion_en",
-                          "map_transito", "map_minimo", "map_maximo", "map_venta_prom",
-                          "map_prediccion", "map_tendencia", "map_sugerido", "map_fecha_venta", "map_unidades_venta",
-                          "map_ventas_ultimo", "map_ventas_actual",
-                          "bd_postgresql_host", "bd_postgresql_puerto", "bd_postgresql_nombre", "bd_postgresql_usuario", "bd_postgresql_extra",
-                          "bd_sql_server_host", "bd_sql_server_puerto", "bd_sql_server_nombre", "bd_sql_server_usuario", "bd_sql_server_extra",
-                          "bd_mysql_host", "bd_mysql_puerto", "bd_mysql_nombre", "bd_mysql_usuario", "bd_mysql_extra",
-                          "bd_oracle_host", "bd_oracle_puerto", "bd_oracle_nombre", "bd_oracle_usuario", "bd_oracle_extra",
-                          "cfg_empresa", "cfg_moneda", "cfg_leadtime", "cfg_seg", "cfg_servicio", "cfg_hist",
-                          "cfg_agrupar_codigos", "cfg_efectividad",
-                          "cfg_efectividad_min", "cfg_pendiente", "cfg_abc", "cfg_abc_base", "cfg_abc_origen", "cfg_transito_stock",
-                          "ui_tema")
-        }
-        prefijos_dashboard = ("dash_fuente_", "dash_integrar_", "dash_llave_", "dash_map_", "dash_periodo_ventas",
-                             "dash_sql_", "dash_excel_hoja_")
-        datos.update({clave: st.session_state[clave] for clave in st.session_state
-                      if clave.startswith(prefijos_dashboard)})
-        cliente = st.session_state.get("_supabase_cliente")
-        usuario_id = st.session_state.get("_auth_usuario_id")
-        empresa_id = st.session_state.get("_auth_empresa_id")
-        if cliente is not None and usuario_id and empresa_id:
-            serializados = json.loads(json.dumps(datos, ensure_ascii=False, default=_serializar_valor))
-            cliente.table("preferencias_usuario").upsert({
-                "usuario_id": usuario_id,
-                "empresa_id": empresa_id,
-                "preferencias": serializados,
-            }, on_conflict="usuario_id,empresa_id").execute()
-            st.session_state.pop("error_persistencia", None)
+        datos = _construir_preferencias()
+        serializado = json.dumps(
+            datos, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+            default=_serializar_valor,
+        )
+        hash_actual = hashlib.sha256(serializado.encode("utf-8")).hexdigest()
+        if hash_actual == st.session_state.get("_prefs_hash_guardado"):
+            st.session_state["_prefs_pendientes"] = False
             return
-        ARCHIVO_PERSISTENCIA.parent.mkdir(parents=True, exist_ok=True)
-        temporal = ARCHIVO_PERSISTENCIA.with_suffix(".tmp")
-        with temporal.open("w", encoding="utf-8") as archivo:
-            json.dump(datos, archivo, ensure_ascii=False, default=_serializar_valor)
-        temporal.replace(ARCHIVO_PERSISTENCIA)
+
+        ahora = time.monotonic()
+        ultimo_guardado = st.session_state.get("_prefs_ultimo_guardado_en")
+        if (
+            isinstance(ultimo_guardado, (int, float))
+            and ahora - ultimo_guardado < INTERVALO_GUARDADO_PREFERENCIAS_SEGUNDOS
+        ):
+            st.session_state["_prefs_pendientes"] = True
+            return
+
+        st.session_state["_prefs_ultimo_guardado_en"] = ahora
+        _persistir_preferencias(serializado)
+        st.session_state["_prefs_hash_guardado"] = hash_actual
+        st.session_state["_prefs_pendientes"] = False
+        st.session_state.pop("error_persistencia", None)
     except Exception as exc:
         st.session_state["error_persistencia"] = str(exc)
+        st.session_state["_prefs_pendientes"] = True
 
 
 def iniciar_estado() -> None:
+    if st.session_state.get("_prefs_pendientes"):
+        ultimo_guardado = st.session_state.get("_prefs_ultimo_guardado_en")
+        ahora = time.monotonic()
+        if (
+            not isinstance(ultimo_guardado, (int, float))
+            or ahora - ultimo_guardado >= INTERVALO_GUARDADO_PREFERENCIAS_SEGUNDOS
+        ):
+            guardar_estado_persistente()
     if st.session_state.get("_estado_inicializado"):
         restaurado = {}
     else:
