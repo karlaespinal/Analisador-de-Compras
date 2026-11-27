@@ -12,7 +12,7 @@ from core.carga import EXTENSIONES, leer_archivo, detectar_mapeo, exportar_excel
 from core.actualizacion_sql import fuente_tabla_sql, leer_fuente_sql
 from core.proyectado import calcular_proyectado
 from core.estado import SIN_ASIGNAR, guardar_estado_persistente, obtener_mapeo
-from core.medicion_lectura import formatear_metricas, medir_dataframe
+from core.medicion_lectura import formatear_metricas, medir_dataframe, recomendar_csv
 from ui.estilos import tarjeta, titulo_seccion, fila_kpis, estado_vacio, mostrar_df, espacio
 from ui.lectura_cache import invalidar_cache_lectura, listar_esquemas_cacheados, listar_tablas_cacheadas
 
@@ -24,7 +24,9 @@ def _cargar_archivo():
     try:
         metricas = {}
         with st.spinner("Leyendo el archivo para Proyectado..."):
-            df = leer_archivo(archivo.getvalue(), archivo.name, metricas=metricas)
+            contenido = archivo.getvalue()
+            df = leer_archivo(contenido, archivo.name, metricas=metricas)
+        metricas["tamano_archivo_bytes"] = len(contenido)
         st.session_state["proy_df"] = df
         st.session_state["proy_nombre"] = archivo.name
         st.session_state["proy_mapeo"] = detectar_mapeo(list(df.columns))
@@ -397,6 +399,11 @@ def render():
             metricas = st.session_state.get(clave_metricas) if clave_metricas else None
             if metricas:
                 st.caption("Medición de lectura: " + formatear_metricas(metricas))
+                if recomendar_csv(
+                    st.session_state.get("proy_nombre", ""),
+                    metricas.get("filas"), metricas.get("tamano_archivo_bytes"),
+                ):
+                    st.caption("Este Excel es grande; guardarlo como CSV puede agilizar futuras cargas.")
         else:
             st.caption("Selecciona una fuente con datos para comenzar la proyección.")
 

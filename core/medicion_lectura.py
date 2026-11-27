@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import pandas as pd
 
+FILAS_EXCEL_RECOMENDAR_CSV = 50_000
+BYTES_EXCEL_RECOMENDAR_CSV = 20 * 1024 * 1024
+
 
 def medir_dataframe(df: pd.DataFrame) -> dict:
     """Resume filas, columnas y memoria del DataFrame y del proceso, si está disponible."""
@@ -21,12 +24,26 @@ def medir_dataframe(df: pd.DataFrame) -> dict:
     }
 
 
+def recomendar_csv(nombre: str, filas: int | None, tamaño_bytes: int | None) -> bool:
+    """Indica si un Excel grande amerita sugerir CSV sin afectar su lectura."""
+    if not nombre.lower().endswith((".xlsx", ".xlsm")):
+        return False
+    try:
+        supera_filas = filas is not None and int(filas) > FILAS_EXCEL_RECOMENDAR_CSV
+        supera_tamaño = tamaño_bytes is not None and int(tamaño_bytes) > BYTES_EXCEL_RECOMENDAR_CSV
+        return supera_filas or supera_tamaño
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
 def formatear_metricas(metricas: dict) -> str:
     """Genera una descripción compacta para mostrar la medición en la interfaz."""
     partes = [
         f"{metricas.get('filas', 0):,} filas × {metricas.get('columnas', 0)} columnas",
         f"DataFrame ≈ {metricas.get('memoria_df_mb', 0):,.1f} MiB",
     ]
+    if metricas.get("motor_lectura"):
+        partes.append(f"motor de lectura {metricas['motor_lectura']}")
     for clave, etiqueta in (("lectura_s", "lectura"), ("transformacion_s", "transformación"),
                             ("consulta_s", "consulta SQL"), ("total_s", "total"),
                             ("respuesta_s", "respuesta")):

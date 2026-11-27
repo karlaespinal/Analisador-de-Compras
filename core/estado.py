@@ -300,13 +300,15 @@ def releer_archivo() -> None:
     try:
         metricas = {}
         with st.spinner("Leyendo y validando el archivo..."):
+            contenido = st.session_state["archivo_bytes"]
             df = leer_archivo(
-                st.session_state["archivo_bytes"],
+                contenido,
                 st.session_state["archivo_nombre"],
                 st.session_state.get("hoja_sel"),
                 int(st.session_state.get("fila_enc", 1)),
                 metricas=metricas,
             )
+        metricas["tamano_archivo_bytes"] = len(contenido)
         if df.empty:
             raise ValueError("no hay filas de datos con esa hoja / fila de encabezados")
     except Exception as exc:

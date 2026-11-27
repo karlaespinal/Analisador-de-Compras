@@ -7,6 +7,8 @@ que pase por ``limpiar`` y ``detectar_mapeo``.
 from __future__ import annotations
 
 import csv
+import datetime
+import numbers
 import re
 import time
 import unicodedata
@@ -117,8 +119,48 @@ def listar_hojas(contenido: bytes, nombre: str) -> list[str]:
     """Nombres de hojas de un Excel (lista vacía para CSV)."""
     if nombre.lower().endswith(".csv"):
         return []
-    with pd.ExcelFile(BytesIO(contenido), engine="openpyxl") as libro:
-        return list(libro.sheet_names)
+    for motor in ("calamine", "openpyxl"):
+        try:
+            with pd.ExcelFile(BytesIO(contenido), engine=motor) as libro:
+                return list(libro.sheet_names)
+        except Exception:
+            if motor == "openpyxl":
+                raise
+    return []
+
+
+def _leer_excel(contenido: bytes, hoja: str | None, header: int) -> tuple[pd.DataFrame, str]:
+    """Intenta Calamine y conserva openpyxl como fallback compatible."""
+    for motor in ("calamine", "openpyxl"):
+        try:
+            df = pd.read_excel(
+                BytesIO(contenido), sheet_name=hoja or 0, header=header,
+                dtype=object, engine=motor,
+            )
+            return _normalizar_tipos_excel(df), motor
+        except Exception:
+            if motor == "openpyxl":
+                raise
+    raise ValueError("No se pudo leer el archivo Excel.")
+
+
+def _normalizar_tipos_excel(df: pd.DataFrame) -> pd.DataFrame:
+    """Unifica inferencia sin convertir identificadores textuales con ceros iniciales."""
+    normalizado = df.copy(deep=False)
+    for columna in df.columns:
+        valores = df[columna].dropna()
+        if valores.empty:
+            continue
+        primero = valores.iloc[0]
+        if isinstance(primero, str):
+            normalizado[columna] = df[columna].astype("string")
+        elif isinstance(primero, bool):
+            normalizado[columna] = df[columna].astype("boolean")
+        elif isinstance(primero, numbers.Number):
+            normalizado[columna] = df[columna].convert_dtypes()
+        elif isinstance(primero, (datetime.date, datetime.datetime, pd.Timestamp)):
+            normalizado[columna] = pd.to_datetime(df[columna], errors="coerce")
+    return normalizado
 
 
 def _detectar_separador_csv(contenido: bytes) -> str | None:
@@ -162,8 +204,10 @@ def leer_archivo(contenido: bytes, nombre: str, hoja: str | None = None, fila_en
         raise ValueError("Formato no compatible. Usa Excel (.xlsx, .xlsm) o CSV.")
     header = max(int(fila_encabezado), 1) - 1
     inicio_lectura = time.perf_counter()
+    motor_lectura = None
     if nombre.lower().endswith(".csv"):
         separador = _detectar_separador_csv(contenido)
+        motor_lectura = "pandas-c" if separador else "pandas-python"
         df = None
         for enc in ("utf-8-sig", "latin-1"):
             try:
@@ -178,7 +222,7 @@ def leer_archivo(contenido: bytes, nombre: str, hoja: str | None = None, fila_en
         if df is None:
             raise ValueError("No se pudo decodificar el CSV")
     else:
-        df = pd.read_excel(BytesIO(contenido), sheet_name=hoja or 0, header=header, engine="openpyxl")
+        df, motor_lectura = _leer_excel(contenido, hoja, header)
     tiempo_lectura = time.perf_counter() - inicio_lectura
     inicio_transformacion = time.perf_counter()
     df = limpiar(df)
@@ -189,6 +233,7 @@ def leer_archivo(contenido: bytes, nombre: str, hoja: str | None = None, fila_en
         metricas["lectura_s"] = tiempo_lectura
         metricas["transformacion_s"] = time.perf_counter() - inicio_transformacion
         metricas["total_s"] = metricas["lectura_s"] + metricas["transformacion_s"]
+        metricas["motor_lectura"] = motor_lectura
     return df
 
 

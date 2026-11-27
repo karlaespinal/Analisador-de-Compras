@@ -6,7 +6,7 @@ import numpy as np
 
 from core.carga import EXTENSIONES, exportar_excel, perfil_columnas
 from core.estado import al_subir_archivo, cargar_demo, limpiar_datos, registrar_fuente, releer_archivo
-from core.medicion_lectura import formatear_metricas
+from core.medicion_lectura import formatear_metricas, recomendar_csv
 from ui.estilos import espacio, estado_vacio, mostrar_df, pestañas_con_carga_diferida, tarjeta, titulo_seccion
 from ui import explorador_bd
 
@@ -92,6 +92,10 @@ def _tabla(df, fuente_key: str = "activa", nombre: str | None = None) -> None:
         metricas = st.session_state.get("ultima_lectura_metricas")
         if metricas and metricas.get("fuente") == nombre:
             st.caption("Medición de carga: " + formatear_metricas(metricas))
+            if recomendar_csv(
+                nombre, metricas.get("filas"), metricas.get("tamano_archivo_bytes"),
+            ):
+                st.caption("Este Excel es grande; guardarlo como CSV puede agilizar futuras cargas.")
 
         c1, c2 = st.columns([1.4, 2], gap="medium")
         q = c1.text_input("Buscar", key=f"busqueda_{sufijo}", placeholder="🔎 Buscar en todas las columnas…",
