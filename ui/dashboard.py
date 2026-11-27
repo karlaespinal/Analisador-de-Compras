@@ -9,7 +9,7 @@ import altair as alt
 
 from core import metricas as mt
 from core.actualizacion_sql import fuente_tabla_sql
-from core.carga import ROLES, detectar_mapeo, normalizar
+from core.carga import ROLES, detectar_mapeo, normalizar, resolver_columnas_venta
 from core.dashboard_datos import (columnas_coincidentes, combinar_fuentes,
                                   indicadores_stock_proyectado, preparar_sugerencias_dashboard)
 from core.estado import CLAVES_FILTRO, SIN_ASIGNAR, guardar_estado_persistente, obtener_mapeo, registrar_fuente
@@ -565,6 +565,54 @@ def _pct(parte: int | None, total: int) -> str:
     return "" if parte is None or not total else f"{parte / total:.1%} del total"
 
 
+def _moneda_segura(moneda) -> str:
+    if not isinstance(moneda, str) or not moneda.strip() or moneda.strip().lower() in {"none", "null"}:
+        return "US$"
+    return moneda.strip()
+
+
+def _datos_graficos_abc(df: pd.DataFrame, columnas_ventas: list[str]) -> dict | None:
+    """Resume artículos, valor disponible y ventas históricas por clase ABC de Proyectado."""
+    if df is None or df.empty or "Categoría ABC" not in df.columns:
+        return None
+
+    def normalizar_clase(valor) -> str:
+        texto = _slug(str(valor)) if pd.notna(valor) else ""
+        for clase in ("a", "b", "c"):
+            if texto == clase or texto.startswith(f"{clase}_") or texto.endswith(f"_{clase}"):
+                return clase.upper()
+        return "Sin clasificación"
+
+    datos = df.copy()
+    datos["Categoría ABC"] = datos["Categoría ABC"].map(normalizar_clase)
+    articulos = (datos.groupby("Categoría ABC", as_index=False, sort=False)
+                 .size().rename(columns={"size": "Artículos"}))
+
+    stock_col = next((col for col in ("Stock considerado", "Stock actual", "Disponibilidad proyectada")
+                      if col in datos.columns), None)
+    valores = pd.DataFrame(columns=["Categoría ABC", "Valor"])
+    if stock_col and "Costo unitario" in datos.columns:
+        stock = pd.to_numeric(datos[stock_col], errors="coerce").fillna(0).clip(lower=0)
+        costo = pd.to_numeric(datos["Costo unitario"], errors="coerce").fillna(0).clip(lower=0)
+        inventario = pd.DataFrame({"Categoría ABC": datos["Categoría ABC"], "Valor": stock * costo})
+        valores = (inventario.groupby("Categoría ABC", as_index=False, sort=False)["Valor"]
+                   .sum().loc[lambda resumen: resumen["Valor"] > 0].reset_index(drop=True))
+
+    columnas = [col for col in columnas_ventas if col in datos.columns]
+    tendencia = pd.DataFrame(columns=["Mes", "Categoría ABC", "Ventas", "Participación"])
+    if columnas:
+        historico = datos[["Categoría ABC", *columnas]].copy()
+        historico[columnas] = historico[columnas].apply(pd.to_numeric, errors="coerce").fillna(0).clip(lower=0)
+        ventas_abc = historico.groupby("Categoría ABC", sort=False)[columnas].sum()
+        tendencia = ventas_abc.reset_index().melt(
+            id_vars="Categoría ABC", value_vars=columnas, var_name="Mes", value_name="Ventas",
+        )
+        totales = tendencia.groupby("Mes")["Ventas"].transform("sum")
+        tendencia["Participación"] = tendencia["Ventas"].div(totales.where(totales > 0, 1))
+
+    return {"articulos": articulos, "valores": valores, "tendencia": tendencia, "meses": columnas}
+
+
 def _limpiar_filtros() -> None:
     for clave in CLAVES_FILTRO:
         st.session_state[clave] = []
@@ -608,6 +656,7 @@ def _filtros(df, m):
 
 def _kpis(k: dict, total: int, filtrados: int, moneda: str, k_stock: dict | None = None,
           k_compra: dict | None = None) -> None:
+    moneda = _moneda_segura(moneda)
     n = k["skus"]
     valor_inv = k.get("valor_inventario")
     k_compra = k if k_compra is None else k_compra
@@ -676,6 +725,7 @@ def _tabla_sugerencias_proyectadas(key: str = "compras_sugeridas_proyectado") ->
 
 
 def _grafico_valor_compras_proveedor(df: pd.DataFrame, m: dict, moneda: str, sufijo: str = "") -> None:
+    moneda = _moneda_segura(moneda)
     with tarjeta(f"compras_valor_proveedor{sufijo}"):
         titulo_seccion(
             "Valor de compras por proveedor",
@@ -763,6 +813,92 @@ def _tabla_familias(df, m) -> None:
     else: mostrar_df(fam, hide_index=True, height=min(36 * (len(fam) + 1) + 3, 560))
 
 
+def _contenido_clasificacion_abc(sufijo: str = "") -> None:
+    planificacion = _resultado_proyectado()
+    if planificacion is None:
+        with tarjeta(f"abc_planificacion{sufijo}"):
+            titulo_seccion("Clasificación ABC", "Indicadores construidos desde Resultado de planificación")
+            aviso("Calcula primero Proyectado con la clasificación ABC activada para ver estos indicadores.")
+        return
+
+    mapeo = st.session_state.get("proy_resultado_mapeo", {})
+    planificacion = _filtrar_fuente_categoria(planificacion, mapeo)
+    if "Categoría ABC" not in planificacion.columns:
+        with tarjeta(f"abc_planificacion{sufijo}"):
+            titulo_seccion("Clasificación ABC", "Indicadores construidos desde Resultado de planificación")
+            aviso("Activa la clasificación ABC en Parámetros de análisis de Proyectado y vuelve a calcular.")
+        return
+
+    columnas_ventas = resolver_columnas_venta(
+        list(planificacion.columns),
+        st.session_state.get("map_ventas_ultimo"),
+        st.session_state.get("map_ventas_actual"),
+    )
+    resumen = _datos_graficos_abc(planificacion, columnas_ventas)
+    if not resumen:
+        return
+
+    categorias = resumen["articulos"]["Categoría ABC"].tolist()
+    c1, c2 = st.columns(2, gap="large")
+    with c1, tarjeta(f"abc_articulos{sufijo}"):
+        titulo_seccion("Artículos por clasificación ABC", "Cantidad de líneas de artículo en cada clase")
+        if resumen["articulos"].empty:
+            aviso("No hay artículos clasificados para mostrar.")
+        else:
+            gf.mostrar(gf.donut(
+                resumen["articulos"], "Categoría ABC", "Artículos",
+                gf.asignar_colores(categorias), alto=280,
+            ))
+
+    with c2, tarjeta(f"abc_valor{sufijo}"):
+        titulo_seccion("Valor del inventario por ABC", "Stock considerado × costo unitario")
+        if resumen["valores"].empty:
+            aviso("Asigna stock y costo unitario en Proyectado para calcular el valor por clase.")
+        else:
+            gf.mostrar(gf.donut(
+                resumen["valores"], "Categoría ABC", "Valor",
+                gf.asignar_colores(resumen["valores"]["Categoría ABC"]), alto=280,
+                formato_valor=",.2f",
+            ))
+            st.caption(f"Importes estimados en {_moneda_segura(st.session_state.get('cfg_moneda'))}.")
+
+    with tarjeta(f"abc_tendencia{sufijo}"):
+        titulo_seccion("Tendencia mensual por clasificación ABC", "Ventas históricas agrupadas por clase · M.12 es el período más antiguo")
+        datos = resumen["tendencia"]
+        if datos.empty:
+            aviso("No se encontraron columnas de ventas mensuales en Resultado de planificación.")
+            return
+        categorias_tendencia = [
+            categoria for categoria in ("A", "B", "C", "Sin clasificación")
+            if categoria in set(datos["Categoría ABC"])
+        ]
+        colores = gf.asignar_colores(
+            categorias_tendencia,
+            {"A": "#4F46E5", "B": "#F59E0B", "C": "#0EA5E9", "Sin clasificación": "#94A3B8"},
+        )
+        datos = datos.copy()
+        datos["Orden ABC"] = datos["Categoría ABC"].map(
+            {categoria: orden for orden, categoria in enumerate(categorias_tendencia)},
+        )
+        chart = alt.Chart(datos).mark_area(interpolate="monotone", opacity=0.82).encode(
+            x=alt.X("Mes:N", sort=resumen["meses"], title=None, axis=alt.Axis(labelAngle=0, grid=False)),
+            y=alt.Y("Ventas:Q", stack="zero", title="Unidades vendidas", axis=alt.Axis(format="~s")),
+            order=alt.Order("Orden ABC:Q", sort="ascending"),
+            color=alt.Color(
+                "Categoría ABC:N",
+                scale=alt.Scale(domain=list(colores), range=list(colores.values())),
+                legend=alt.Legend(title="Clasificación ABC", orient="bottom", columns=4),
+            ),
+            tooltip=[
+                alt.Tooltip("Mes:N", title="Período"),
+                alt.Tooltip("Categoría ABC:N", title="Clasificación"),
+                alt.Tooltip("Ventas:Q", title="Unidades", format=",.0f"),
+                alt.Tooltip("Participación:Q", title="Participación mensual", format=".1%"),
+            ],
+        ).properties(height=320).configure(background="transparent").configure_view(strokeWidth=0)
+        gf.mostrar(chart)
+
+
 def _consultar_arex(categoria: str) -> None:
     st.session_state["arex_seccion"] = "Dashboard"
     st.session_state["arex_categoria_dashboard"] = categoria
@@ -811,6 +947,7 @@ def _contenido_inventario(df, m, estado, sufijo: str = "") -> None:
     c1, c2 = st.columns(2, gap="large")
     with c1: _tarjeta_grafico("estado", "Estado de existencias", "Óptimo, bajo mínimo, rotura y sobrestock", df, m, estado, f"estado_inv{sufijo}")
     with c2: _tarjeta_grafico("procedencia", "Procedencia del inventario", "Cantidad de artículos por origen", df, m, estado, f"proc_inv{sufijo}")
+    _contenido_clasificacion_abc(sufijo)
     espacio(6)
     with tarjeta(f"grupos_inv{sufijo}"):
         _tarjeta_grafico("grupos", "Valor de inventario por grupo", "Top de grupos según stock × costo", df, m, estado, f"grupos_inv_chart{sufijo}")
@@ -838,6 +975,7 @@ def _contenido_proveedores(df, m, estado, sufijo: str = "") -> None:
 
 
 def _contenido_finanzas(df, m, estado, moneda: str, sufijo: str = "") -> None:
+    moneda = _moneda_segura(moneda)
     k = _kpis_dashboard(df, m, estado)
     valor = k.get("valor_inventario")
     sugerido = k.get("sugerido_valor")

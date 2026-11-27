@@ -8,11 +8,79 @@ from unittest.mock import patch
 from auth import session as auth_session
 from ui import (
     alertas, arex, configuraciones, dashboard, datos_lineal, en_vivo, proyectado,
-    tablas_relacionadas,
+    graficos, tablas_relacionadas,
 )
 
 
 class PruebasPresentacionDashboard(unittest.TestCase):
+    def test_kpis_no_muestran_none_antes_de_los_importes(self):
+        kpis = {
+            "skus": 1, "valor_inventario": 1250.0, "lead_prom": 7.0,
+        }
+        stock = {"skus": 1, "rotura": 0, "bajo_minimo": 0}
+        compra = {"sugerido_valor": 250.0, "sugerido_unidades": 2.0}
+
+        with patch.object(dashboard, "fila_kpis") as fila_kpis:
+            dashboard._kpis(kpis, 1, 1, None, stock, compra)
+
+        valores = [item["valor"] for item in fila_kpis.call_args.args[0]]
+        self.assertFalse(any(str(valor).startswith("None") for valor in valores), valores)
+
+    def test_graficos_abc_se_calculan_desde_stock_costo_y_ventas_de_planificacion(self):
+        planificacion = pd.DataFrame({
+            "Categoría ABC": ["A", "B", "A", "C"],
+            "Stock considerado": [10, 5, 2, 0],
+            "Costo unitario": [2, 3, 4, 50],
+            "M.12": [10, 5, 2, 3],
+            "M.1": [4, 2, 3, 0],
+        })
+
+        datos = dashboard._datos_graficos_abc(planificacion, ["M.12", "M.1"])
+
+        self.assertEqual(dict(zip(datos["articulos"]["Categoría ABC"], datos["articulos"]["Artículos"])), {
+            "A": 2, "B": 1, "C": 1,
+        })
+        valores = datos["valores"].set_index("Categoría ABC")["Valor"]
+        self.assertEqual(valores["A"], 28)
+        self.assertEqual(valores["B"], 15)
+        ventas = datos["tendencia"].pivot(index="Mes", columns="Categoría ABC", values="Ventas")
+        self.assertEqual(ventas.loc["M.12", "A"], 12)
+        self.assertEqual(ventas.loc["M.1", "B"], 2)
+        self.assertEqual(datos["meses"], ["M.12", "M.1"])
+
+    def test_pasteles_muestran_porcentaje_en_leyenda_y_datos_emergentes(self):
+        chart = graficos.donut(
+            pd.DataFrame({"Clase": ["A", "B"], "Artículos": [3, 1]}),
+            "Clase", "Artículos", graficos.asignar_colores(["A", "B"]),
+        )
+        spec = chart.to_dict()
+        campos_tooltip = [item["field"] for item in spec["encoding"]["tooltip"]]
+
+        self.assertIn("_Etiqueta pastel", spec["encoding"]["color"]["field"])
+        self.assertIn("Porcentaje", campos_tooltip)
+
+    def test_interfaz_abc_renderiza_los_tres_graficos_de_planificacion(self):
+        app = AppTest.from_string('''
+import pandas as pd
+import streamlit as st
+from ui.dashboard import _contenido_clasificacion_abc
+st.session_state["proy_resultado"] = pd.DataFrame({
+    "Categoría ABC": ["A", "B"],
+    "Stock considerado": [10, 5],
+    "Costo unitario": [2, 3],
+    "M.12": [4, 2],
+    "M.1": [5, 1],
+})
+st.session_state["proy_resultado_mapeo"] = {}
+_contenido_clasificacion_abc()
+''').run(timeout=30)
+
+        self.assertFalse(app.exception)
+        contenido = " ".join(str(item.value) for item in app.markdown)
+        self.assertIn("Artículos por clasificación ABC", contenido)
+        self.assertIn("Valor del inventario por ABC", contenido)
+        self.assertIn("Tendencia mensual por clasificación ABC", contenido)
+
     def test_dashboard_renderiza_presentacion_completa_sin_colisiones(self):
         meses = {f"M.{12 - i}": [4 + i, 2 + i] for i in range(12)}
         df = pd.DataFrame({

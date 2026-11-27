@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import altair as alt
+import pandas as pd
 import streamlit as st
 
 ACENTO = "#4F46E5"
@@ -63,7 +64,8 @@ def _escala(df, cat: str, colores: dict):
     return alt.Scale(domain=presentes, range=[_color_tema(colores[c]) for c in presentes]), presentes
 
 
-def donut(df, cat: str, val: str, colores: dict, alto: int = 230):
+def donut(df, cat: str, val: str, colores: dict, alto: int = 230,
+          formato_valor: str = ",.0f"):
     """Dona cuyo radio se calcula con el espacio real disponible.
 
     Streamlit ajusta el gráfico completo (leyenda incluida) a la altura indicada, así que un radio fijo
@@ -71,12 +73,27 @@ def donut(df, cat: str, val: str, colores: dict, alto: int = 230):
     """
     df = df.copy()
     df[cat] = df[cat].astype(str)
-    escala, _ = _escala(df, cat, colores)
-    leyenda = alt.Legend(title=None, offset=16, columns=2, labelLimit=140, columnPadding=18, rowPadding=6)
+    total = pd.to_numeric(df[val], errors="coerce").fillna(0).sum()
+    df["Porcentaje"] = pd.to_numeric(df[val], errors="coerce").fillna(0).div(total if total > 0 else 1)
+    df["_Etiqueta pastel"] = df[cat] + " · " + df["Porcentaje"].map(lambda valor: f"{valor:.1%}")
+    presentes = [categoria for categoria in colores if categoria in set(df[cat])]
+    etiquetas = {categoria: f"{categoria} · {df.loc[df[cat] == categoria, 'Porcentaje'].iloc[0]:.1%}"
+                 for categoria in presentes}
+    escala = alt.Scale(
+        domain=[etiquetas[categoria] for categoria in presentes],
+        range=[_color_tema(colores[categoria]) for categoria in presentes],
+    )
+    leyenda = alt.Legend(
+        title=None, offset=16, columns=2, labelLimit=180, columnPadding=18, rowPadding=6,
+    )
     base = alt.Chart(df).encode(
         theta=alt.Theta(f"{val}:Q", stack=True),
-        color=alt.Color(f"{cat}:N", scale=escala, legend=leyenda),
-        tooltip=[alt.Tooltip(f"{cat}:N"), alt.Tooltip(f"{val}:Q", format=",.0f")],
+        color=alt.Color("_Etiqueta pastel:N", scale=escala, legend=leyenda),
+        tooltip=[
+            alt.Tooltip(f"{cat}:N", title="Categoría"),
+            alt.Tooltip(f"{val}:Q", title=val, format=formato_valor),
+            alt.Tooltip("Porcentaje:Q", title="Participación", format=".1%"),
+        ],
     )
     mark = base.mark_arc(
         outerRadius=alt.expr("min(width, height) / 2 - 6"),

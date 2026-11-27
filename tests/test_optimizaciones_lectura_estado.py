@@ -85,5 +85,77 @@ class PruebasOptimizacionesLecturaEstado(unittest.TestCase):
 
         self.assertEqual(sesion["cfg_hist"], 12)
 
+    def test_inicio_normaliza_efectividad_none_y_limita_porcentaje(self):
+        for valor, esperado in ((None, 50), (-5, 0), (130, 100), (65, 65)):
+            with self.subTest(valor=valor):
+                sesion = {"_estado_inicializado": True, "cfg_efectividad_min": valor}
+                with patch.object(estado.st, "session_state", sesion):
+                    estado.iniciar_estado()
+
+                self.assertEqual(sesion["cfg_efectividad_min"], esperado)
+
+    def test_inicio_normaliza_factor_seguridad_none_y_limita_porcentaje(self):
+        for valor, esperado in ((None, 20), (-5, 0), (130, 100), (65, 65)):
+            with self.subTest(valor=valor):
+                sesion = {"_estado_inicializado": True, "cfg_seg": valor}
+                with patch.object(estado.st, "session_state", sesion):
+                    estado.iniciar_estado()
+
+                self.assertEqual(sesion["cfg_seg"], esperado)
+
+    def test_inicio_normaliza_nivel_servicio_none_y_limita_al_rango_del_slider(self):
+        for valor, esperado in ((None, 95), (50, 80), (100, 99), (90, 90)):
+            with self.subTest(valor=valor):
+                sesion = {"_estado_inicializado": True, "cfg_servicio": valor}
+                with patch.object(estado.st, "session_state", sesion):
+                    estado.iniciar_estado()
+
+                self.assertEqual(sesion["cfg_servicio"], esperado)
+
+    def test_inicio_normaliza_agrupar_codigos_none_y_conserva_false(self):
+        for valor, esperado in ((None, True), (False, False), (True, True), (0, False), (1, True)):
+            with self.subTest(valor=valor):
+                sesion = {"_estado_inicializado": True, "cfg_agrupar_codigos": valor}
+                with patch.object(estado.st, "session_state", sesion):
+                    estado.iniciar_estado()
+
+                self.assertIs(sesion["cfg_agrupar_codigos"], esperado)
+
+    def test_inicio_normaliza_evaluar_efectividad_none_y_conserva_false(self):
+        for valor, esperado in ((None, True), (False, False), (True, True)):
+            with self.subTest(valor=valor):
+                sesion = {"_estado_inicializado": True, "cfg_efectividad": valor}
+                with patch.object(estado.st, "session_state", sesion):
+                    estado.iniciar_estado()
+
+                self.assertIs(sesion["cfg_efectividad"], esperado)
+
+    def test_inicio_normaliza_pendiente_none_y_conserva_false(self):
+        for valor, esperado in ((None, True), (False, False), (True, True)):
+            with self.subTest(valor=valor):
+                sesion = {"_estado_inicializado": True, "cfg_pendiente": valor}
+                with patch.object(estado.st, "session_state", sesion):
+                    estado.iniciar_estado()
+
+                self.assertIs(sesion["cfg_pendiente"], esperado)
+
+    def test_inicio_normaliza_transito_stock_none_y_conserva_booleanos(self):
+        for valor, esperado in ((None, False), (False, False), (True, True)):
+            with self.subTest(valor=valor):
+                sesion = {"_estado_inicializado": True, "cfg_transito_stock": valor}
+                with patch.object(estado.st, "session_state", sesion):
+                    estado.iniciar_estado()
+
+                self.assertIs(sesion["cfg_transito_stock"], esperado)
+
+    def test_inicio_normaliza_calcular_abc_none_y_conserva_false(self):
+        for valor, esperado in ((None, True), (False, False), (True, True)):
+            with self.subTest(valor=valor):
+                sesion = {"_estado_inicializado": True, "cfg_abc": valor}
+                with patch.object(estado.st, "session_state", sesion):
+                    estado.iniciar_estado()
+
+                self.assertIs(sesion["cfg_abc"], esperado)
+
 if __name__ == "__main__":
     unittest.main()

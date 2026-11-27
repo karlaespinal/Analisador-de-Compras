@@ -152,6 +152,7 @@ div[class*="st-key-card_"] {
     background: #fff; border: 1px solid #E8EAF0; border-radius: 16px;
     padding: 18px 20px; box-shadow: 0 1px 2px rgba(16,24,40,.04); gap: .7rem;
 }
+div[class*="st-key-card_compras_valor_proveedor"] { min-height: 500px; }
 .sec-t { font-size: 1.02rem; font-weight: 700; color: #0F172A; letter-spacing: -.01em; }
 .sec-s { font-size: .82rem; color: #64748B; margin-top: 2px; }
 

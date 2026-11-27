@@ -12,6 +12,7 @@ from core.carga import EXTENSIONES, leer_archivo, detectar_mapeo, exportar_excel
 from core.actualizacion_sql import fuente_tabla_sql, leer_fuente_sql
 from core.proyectado import calcular_proyectado
 from core.estado import SIN_ASIGNAR, guardar_estado_persistente, obtener_mapeo
+from core.parametros import normalizar_booleano, normalizar_nivel_servicio, normalizar_porcentaje
 from core.medicion_lectura import formatear_metricas, medir_dataframe, recomendar_csv
 from ui.estilos import tarjeta, titulo_seccion, fila_kpis, estado_vacio, mostrar_df, espacio
 from ui.lectura_cache import invalidar_cache_lectura, listar_esquemas_cacheados, listar_tablas_cacheadas
@@ -156,6 +157,27 @@ def _limpiar_sobrescritura_arex() -> None:
 @st.dialog("Parámetros de análisis", width="large")
 def _dialogo_parametros() -> None:
     titulo_seccion("Parámetros de análisis", "Los cambios recalculan el sugerido y actualizan los indicadores del Dashboard.")
+    st.session_state["cfg_seg"] = normalizar_porcentaje(
+        st.session_state.get("cfg_seg"), predeterminado=20
+    )
+    st.session_state["cfg_servicio"] = normalizar_nivel_servicio(
+        st.session_state.get("cfg_servicio")
+    )
+    st.session_state["cfg_agrupar_codigos"] = normalizar_booleano(
+        st.session_state.get("cfg_agrupar_codigos"), predeterminado=True
+    )
+    st.session_state["cfg_efectividad"] = normalizar_booleano(
+        st.session_state.get("cfg_efectividad"), predeterminado=True
+    )
+    st.session_state["cfg_pendiente"] = normalizar_booleano(
+        st.session_state.get("cfg_pendiente"), predeterminado=True
+    )
+    st.session_state["cfg_transito_stock"] = normalizar_booleano(
+        st.session_state.get("cfg_transito_stock"), predeterminado=False
+    )
+    st.session_state["cfg_abc"] = normalizar_booleano(
+        st.session_state.get("cfg_abc"), predeterminado=True
+    )
     a, b = st.columns(2)
     a.number_input("Lead Time (días)", min_value=0, max_value=365, value=7, key="cfg_leadtime",
                    on_change=recalcular_proyectado_actual,
@@ -195,21 +217,31 @@ def _dialogo_parametros() -> None:
 
 def _config_calculo():
     return {
-        "agrupar": st.session_state.get("cfg_agrupar_codigos", True),
-        "usar_efectividad": st.session_state.get("cfg_efectividad", True),
-        "efectividad_min": st.session_state.get("cfg_efectividad_min", 50),
-        "usar_pendiente": st.session_state.get("cfg_pendiente", True),
-        "usar_abc": st.session_state.get("cfg_abc", False),
+        "agrupar": normalizar_booleano(
+            st.session_state.get("cfg_agrupar_codigos"), predeterminado=True
+        ),
+        "usar_efectividad": normalizar_booleano(
+            st.session_state.get("cfg_efectividad"), predeterminado=True
+        ),
+        "efectividad_min": normalizar_porcentaje(st.session_state.get("cfg_efectividad_min")),
+        "usar_pendiente": normalizar_booleano(
+            st.session_state.get("cfg_pendiente"), predeterminado=True
+        ),
+        "usar_abc": normalizar_booleano(
+            st.session_state.get("cfg_abc"), predeterminado=True
+        ),
         "abc_base": st.session_state.get("cfg_abc_base", "Unidades vendidas"),
         "abc_origen": st.session_state.get("cfg_abc_origen", "Calculada por Arex"),
         "hist": st.session_state.get("cfg_hist", 12),
         "ventas_ultimo": None if st.session_state.get("map_ventas_ultimo", SIN_ASIGNAR) == SIN_ASIGNAR else st.session_state.get("map_ventas_ultimo"),
         "ventas_actual": None if st.session_state.get("map_ventas_actual", SIN_ASIGNAR) == SIN_ASIGNAR else st.session_state.get("map_ventas_actual"),
-        "seguridad": st.session_state.get("cfg_seg", 20),
-        "servicio": st.session_state.get("cfg_servicio", 95),
+        "seguridad": normalizar_porcentaje(st.session_state.get("cfg_seg"), predeterminado=20),
+        "servicio": normalizar_nivel_servicio(st.session_state.get("cfg_servicio")),
         "leadtime": st.session_state.get("cfg_leadtime", 7),
         "usar_maximo": True,
-        "transito_en_stock": st.session_state.get("cfg_transito_stock", False),
+        "transito_en_stock": normalizar_booleano(
+            st.session_state.get("cfg_transito_stock"), predeterminado=False
+        ),
     }
 
 

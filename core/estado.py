@@ -14,7 +14,12 @@ import streamlit as st
 
 from core.carga import ROLES, detectar_mapeo, leer_archivo, listar_hojas
 from core.demo import generar_demo
-from core.parametros import normalizar_meses_historico
+from core.parametros import (
+    normalizar_booleano,
+    normalizar_meses_historico,
+    normalizar_nivel_servicio,
+    normalizar_porcentaje,
+)
 
 SIN_ASIGNAR = "— Sin asignar —"
 CLAVES_FILTRO = ("f_proc", "f_grupo", "f_prov")
@@ -76,6 +81,7 @@ def _construir_preferencias() -> dict:
         "cfg_moneda", "cfg_leadtime", "cfg_seg", "cfg_servicio", "cfg_hist",
         "cfg_agrupar_codigos", "cfg_efectividad", "cfg_efectividad_min", "cfg_pendiente",
         "cfg_abc", "cfg_abc_base", "cfg_abc_origen", "cfg_transito_stock", "ui_tema",
+        "integracion_plantillas", "integracion_historial",
     )
     datos = {clave: st.session_state.get(clave) for clave in claves}
     prefijos_dashboard = (
@@ -168,11 +174,37 @@ def iniciar_estado() -> None:
         "error_carga": None,
         "uploader_n": 0,       # cambia para reiniciar el cargador de archivos
         "ui_tema": "Claro (actual)",
+        "integracion_plantillas": [],
+        "integracion_historial": [],
     }.items():
         st.session_state.setdefault(clave, restaurado.get(clave, valor))
     for clave, valor in restaurado.items():
         st.session_state.setdefault(clave, valor)
     st.session_state["cfg_hist"] = normalizar_meses_historico(st.session_state.get("cfg_hist"))
+    st.session_state["cfg_efectividad_min"] = normalizar_porcentaje(
+        st.session_state.get("cfg_efectividad_min")
+    )
+    st.session_state["cfg_seg"] = normalizar_porcentaje(
+        st.session_state.get("cfg_seg"), predeterminado=20
+    )
+    st.session_state["cfg_servicio"] = normalizar_nivel_servicio(
+        st.session_state.get("cfg_servicio")
+    )
+    st.session_state["cfg_agrupar_codigos"] = normalizar_booleano(
+        st.session_state.get("cfg_agrupar_codigos"), predeterminado=True
+    )
+    st.session_state["cfg_efectividad"] = normalizar_booleano(
+        st.session_state.get("cfg_efectividad"), predeterminado=True
+    )
+    st.session_state["cfg_pendiente"] = normalizar_booleano(
+        st.session_state.get("cfg_pendiente"), predeterminado=True
+    )
+    st.session_state["cfg_transito_stock"] = normalizar_booleano(
+        st.session_state.get("cfg_transito_stock"), predeterminado=False
+    )
+    st.session_state["cfg_abc"] = normalizar_booleano(
+        st.session_state.get("cfg_abc"), predeterminado=True
+    )
     if st.session_state.get("ui_tema") not in ("Claro (actual)", "Midnight Pro"):
         st.session_state["ui_tema"] = "Claro (actual)"
     leadtime = st.session_state.get("cfg_leadtime")

@@ -1,6 +1,9 @@
 """Interfaz de acceso a AREX."""
 from __future__ import annotations
 
+import base64
+from pathlib import Path
+
 import streamlit as st
 
 from auth import password_reset, register
@@ -9,13 +12,19 @@ from auth import password_reset, register
 _CSS_LOGIN = """
 <style>
 .stApp:has(.st-key-arex_auth_layout) {
-    color-scheme: dark;
-    color: #F8FAFC;
-    background: #0B1120 !important;
+    color-scheme: light;
+    color: #172B4D;
+    background-color: #EAF1F8 !important;
+    background-image: linear-gradient(rgba(12, 35, 62, .18), rgba(12, 35, 62, .32)), __AREX_LOGIN_BACKGROUND__ !important;
+    background-position: center;
+    background-repeat: no-repeat;
+    background-size: cover;
+    background-attachment: fixed;
 }
 .stApp:has(.st-key-arex_auth_layout) [data-testid="stAppViewContainer"],
 .stApp:has(.st-key-arex_auth_layout) [data-testid="stMain"] {
-    background: #0B1120 !important;
+    min-height: 100vh;
+    background: transparent !important;
 }
 .stApp:has(.st-key-arex_auth_layout) header[data-testid="stHeader"] {
     background: transparent !important;
@@ -38,15 +47,16 @@ _CSS_LOGIN = """
     max-width: 460px;
     margin: auto;
     padding: 2rem 2.25rem 1.75rem;
-    border: 1px solid #263449;
+    border: 1px solid rgba(255, 255, 255, .8);
     border-radius: 22px;
-    background: linear-gradient(145deg, #151F32 0%, #111A2B 100%);
-    box-shadow: 0 24px 70px rgba(0, 0, 0, .34);
+    background: rgba(255, 255, 255, .96);
+    box-shadow: 0 24px 70px rgba(12, 35, 62, .24);
+    backdrop-filter: blur(14px);
     font-family: "Inter", "Segoe UI", system-ui, sans-serif;
 }
 .st-key-arex_auth_card h1 {
     margin: 0 0 .25rem;
-    color: #F8FAFC !important;
+    color: #15345B !important;
     font-size: 2.25rem;
     font-weight: 800;
     letter-spacing: .06em;
@@ -54,22 +64,22 @@ _CSS_LOGIN = """
 }
 .st-key-arex_auth_card p,
 .st-key-arex_auth_card label {
-    color: #CBD5E1 !important;
+    color: #52657D !important;
 }
 .st-key-arex_auth_card [class*="st-key-auth_"]:not(.st-key-auth_modo) input:not([type="radio"]) {
     box-sizing: border-box;
     min-height: 44px;
-    border: 1px solid #34445F !important;
+    border: 1px solid #CCD8E6 !important;
     border-radius: 10px !important;
-    background: #0B1120 !important;
-    color: #F8FAFC !important;
+    background: #FFFFFF !important;
+    color: #172B4D !important;
 }
 .st-key-arex_auth_card [class*="st-key-auth_"]:not(.st-key-auth_modo) input:not([type="radio"]):focus {
     border-color: #60A5FA !important;
     box-shadow: 0 0 0 2px rgba(59, 130, 246, .22) !important;
 }
 .st-key-arex_auth_card input::placeholder {
-    color: #94A3B8 !important;
+    color: #8493A7 !important;
     opacity: 1;
 }
 .st-key-auth_modo {
@@ -88,16 +98,16 @@ _CSS_LOGIN = """
     align-items: center;
     justify-content: center;
     padding: .35rem .45rem;
-    border: 1px solid #34445F;
+    border: 1px solid #D7E1EC;
     border-radius: 10px;
-    background: #0B1120;
-    color: #CBD5E1 !important;
+    background: #F7F9FC;
+    color: #52657D !important;
     text-align: center;
 }
 .st-key-auth_modo [role="radiogroup"] label:has(input:checked) {
     border-color: #3B82F6;
-    background: rgba(59, 130, 246, .18);
-    color: #F8FAFC !important;
+    background: #EAF2FF;
+    color: #174A8B !important;
 }
 .st-key-arex_auth_card [class*="st-key-auth_"] button {
     transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease;
@@ -131,7 +141,7 @@ _CSS_LOGIN = """
 .st-key-arex_auth_card .st-key-auth_register_submit button:focus-visible,
 .st-key-arex_auth_card .st-key-auth_recovery_submit button:focus-visible,
 .st-key-arex_auth_card .st-key-auth_password_submit button:focus-visible {
-    outline: 3px solid rgba(147, 197, 253, .8);
+    outline: 3px solid rgba(59, 130, 246, .35);
     outline-offset: 2px;
 }
 .st-key-arex_auth_card [role="alert"],
@@ -146,9 +156,26 @@ _CSS_LOGIN = """
 </style>
 """
 
+_NOMBRE_IMAGEN_LOGIN = "Business Growth Consultant for Scalable Revenue Systems.jpg"
+_RUTAS_IMAGEN_LOGIN = (
+    Path(__file__).resolve().parents[1] / "assets" / "login_hero.jpg",
+    Path.home() / "Downloads" / _NOMBRE_IMAGEN_LOGIN,
+)
+
 
 def _aplicar_estilos_login() -> None:
-    st.markdown(_CSS_LOGIN, unsafe_allow_html=True)
+    ruta_imagen = next((ruta for ruta in _RUTAS_IMAGEN_LOGIN if ruta.is_file()), None)
+    imagen_fondo = "none"
+    if ruta_imagen:
+        try:
+            contenido = base64.b64encode(ruta_imagen.read_bytes()).decode("ascii")
+            imagen_fondo = f'url("data:image/jpeg;base64,{contenido}")'
+        except OSError:
+            pass
+    st.markdown(
+        _CSS_LOGIN.replace("__AREX_LOGIN_BACKGROUND__", imagen_fondo),
+        unsafe_allow_html=True,
+    )
 
 
 def _mostrar_marca() -> None:

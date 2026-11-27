@@ -8,7 +8,7 @@ from core.carga import EXTENSIONES, exportar_excel, perfil_columnas
 from core.estado import al_subir_archivo, cargar_demo, limpiar_datos, registrar_fuente, releer_archivo
 from core.medicion_lectura import formatear_metricas, recomendar_csv
 from ui.estilos import espacio, estado_vacio, mostrar_df, pestañas_con_carga_diferida, tarjeta, titulo_seccion
-from ui import explorador_bd
+from ui import explorador_bd, integracion_datos
 
 LIMITE_EXCEL = 50_000  # por encima, la descarga en Excel se omite para no frenar la página
 FILAS_POR_PAGINA = 500
@@ -171,14 +171,22 @@ def render() -> None:
 
     with pestañas[0]:
         if not carga_diferida or pestañas[0].open:
-            df_archivo = fuentes.get("Excel / CSV", {}).get("df")
-            _importacion(df_archivo)
-            if df_archivo is not None:
-                _tabla(df_archivo, "Excel CSV", fuentes["Excel / CSV"].get("nombre", "Datos"))
-            else:
-                with tarjeta("vacio_datos_excel"):
-                    estado_vacio("🧾", "Sin archivos importados",
-                                 "Importa un archivo Excel (.xlsx, .xlsm) o CSV para conservarlo en esta pestaña.")
+            subpestañas, carga_diferida_sub = pestañas_con_carga_diferida(
+                ["Carga individual", "Integración de datos"], "datos_lineal_excel_opciones"
+            )
+            with subpestañas[0]:
+                if not carga_diferida_sub or subpestañas[0].open:
+                    df_archivo = fuentes.get("Excel / CSV", {}).get("df")
+                    _importacion(df_archivo)
+                    if df_archivo is not None:
+                        _tabla(df_archivo, "Excel CSV", fuentes["Excel / CSV"].get("nombre", "Datos"))
+                    else:
+                        with tarjeta("vacio_datos_excel"):
+                            estado_vacio("🧾", "Sin archivos importados",
+                                         "Importa un archivo Excel (.xlsx, .xlsm) o CSV para conservarlo en esta pestaña.")
+            with subpestañas[1]:
+                if not carga_diferida_sub or subpestañas[1].open:
+                    integracion_datos.render()
 
     for motor, tab in zip(["PostgreSQL", "SQL Server", "MySQL", "Oracle"], pestañas[1:]):
         with tab:

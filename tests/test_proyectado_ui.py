@@ -7,10 +7,67 @@ from unittest.mock import patch
 
 from auth import session as auth_session
 from core.arex_herramientas import HERRAMIENTAS
+from ui import proyectado
 from ui.proyectado import _filtrar_resultado, _pagina_resultado
 
 
 class PruebasInterfazProyectado(unittest.TestCase):
+    def test_configuracion_usa_efectividad_minima_segura_si_es_none(self):
+        with patch.object(proyectado.st, "session_state", {"cfg_efectividad_min": None}):
+            config = proyectado._config_calculo()
+
+        self.assertEqual(config["efectividad_min"], 50)
+
+    def test_configuracion_usa_factor_seguridad_seguro_si_es_none(self):
+        with patch.object(proyectado.st, "session_state", {"cfg_seg": None}):
+            config = proyectado._config_calculo()
+
+        self.assertEqual(config["seguridad"], 20)
+
+    def test_configuracion_usa_nivel_servicio_seguro_si_es_none(self):
+        with patch.object(proyectado.st, "session_state", {"cfg_servicio": None}):
+            config = proyectado._config_calculo()
+
+        self.assertEqual(config["servicio"], 95)
+
+    def test_configuracion_usa_agrupar_codigos_seguro_si_es_none(self):
+        with patch.object(proyectado.st, "session_state", {"cfg_agrupar_codigos": None}):
+            config = proyectado._config_calculo()
+
+        self.assertIs(config["agrupar"], True)
+
+    def test_configuracion_usa_efectividad_segura_si_es_none_y_conserva_false(self):
+        for valor, esperado in ((None, True), (False, False)):
+            with self.subTest(valor=valor):
+                with patch.object(proyectado.st, "session_state", {"cfg_efectividad": valor}):
+                    config = proyectado._config_calculo()
+
+                self.assertIs(config["usar_efectividad"], esperado)
+
+    def test_configuracion_usa_pendiente_seguro_si_es_none_y_conserva_false(self):
+        for valor, esperado in ((None, True), (False, False)):
+            with self.subTest(valor=valor):
+                with patch.object(proyectado.st, "session_state", {"cfg_pendiente": valor}):
+                    config = proyectado._config_calculo()
+
+                self.assertIs(config["usar_pendiente"], esperado)
+
+    def test_configuracion_usa_transito_stock_seguro_si_es_none_y_conserva_booleanos(self):
+        for valor, esperado in ((None, False), (False, False), (True, True)):
+            with self.subTest(valor=valor):
+                with patch.object(proyectado.st, "session_state", {"cfg_transito_stock": valor}):
+                    config = proyectado._config_calculo()
+
+                self.assertIs(config["transito_en_stock"], esperado)
+
+    def test_configuracion_usa_abc_seguro_si_es_none_y_conserva_false(self):
+        for valor, esperado in ((None, True), (False, False), (True, True)):
+            with self.subTest(valor=valor):
+                with patch.object(proyectado.st, "session_state", {"cfg_abc": valor}):
+                    config = proyectado._config_calculo()
+
+                self.assertIs(config["usar_abc"], esperado)
+
     def test_tabla_de_planificacion_filtra_y_pagina_sin_perder_filas(self):
         df = pd.DataFrame({
             "SKU": ["A-1", "B-2", "A-3"],
@@ -38,16 +95,17 @@ class PruebasInterfazProyectado(unittest.TestCase):
         app.session_state["df"] = df
         app.session_state["proy_origen"] = "Datos cargados"
         app.session_state["cfg_hist"] = 12
-        app.session_state["cfg_seg"] = 20
-        app.session_state["cfg_servicio"] = 95
+        app.session_state["cfg_seg"] = None
+        app.session_state["cfg_servicio"] = None
         app.session_state["cfg_leadtime"] = 7
-        app.session_state["cfg_efectividad"] = True
-        app.session_state["cfg_efectividad_min"] = 50
-        app.session_state["cfg_pendiente"] = True
-        app.session_state["cfg_abc"] = False
+        app.session_state["cfg_efectividad"] = None
+        app.session_state["cfg_efectividad_min"] = None
+        app.session_state["cfg_agrupar_codigos"] = None
+        app.session_state["cfg_pendiente"] = None
+        app.session_state["cfg_abc"] = None
         app.session_state["cfg_abc_base"] = "Unidades vendidas"
         app.session_state["cfg_abc_origen"] = "Calculada por Arex"
-        app.session_state["cfg_transito_stock"] = False
+        app.session_state["cfg_transito_stock"] = None
         app.session_state["map_codigo"] = "SKU"
         app.session_state["map_stock"] = "Stock"
         app.session_state["map_minimo"] = "Mínimo"
@@ -58,8 +116,18 @@ class PruebasInterfazProyectado(unittest.TestCase):
 
         with patch.object(auth_session, "render_gate", return_value=True):
             app.run(timeout=20)
+            app.button(key="proy_btn_parametros").click()
+            app.run(timeout=20)
 
         self.assertFalse(app.exception)
+        self.assertEqual(app.session_state["cfg_seg"], 20)
+        self.assertEqual(app.session_state["cfg_servicio"], 95)
+        self.assertIs(app.session_state["cfg_agrupar_codigos"], True)
+        self.assertIs(app.session_state["cfg_efectividad"], True)
+        self.assertIs(app.session_state["cfg_pendiente"], True)
+        self.assertIs(app.session_state["cfg_transito_stock"], False)
+        self.assertIs(app.session_state["cfg_abc"], True)
+        self.assertEqual(app.session_state["cfg_efectividad_min"], 50)
         self.assertIn("proy_resultado", app.session_state, (
             f"Fuente: {app.session_state.get('proy_origen')}; "
             f"datos activos: {isinstance(app.session_state.get('df'), pd.DataFrame)}; "

@@ -20,6 +20,8 @@ def main() -> None:
     if not auth_session.render_gate():
         return
     iniciar_estado()
+    if st.session_state.pop("_ir_a_proyectado", False):
+        st.session_state["pestanas_principales"] = "📈 Proyectado"
     estilos.aplicar_estilos()
     estilos.encabezado(
         "Analizador de Compra",
