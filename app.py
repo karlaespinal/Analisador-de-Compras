@@ -29,22 +29,29 @@ def main() -> None:
     # La alerta de rotura se posiciona (CSS) sobre la misma línea que las pestañas.
     with st.container(key="tabs_wrap"):
         alertas.render()
-        tab_dashboard, tab_datos, tab_rel, tab_live, tab_proy, tab_config = st.tabs(
+        pestañas, carga_diferida = estilos.pestañas_con_carga_diferida(
             ["Dashboard", "Datos lineal", "Tablas relacionadas", "🔴 En vivo", "📈 Proyectado",
-             "Configuraciones"])
-    with tab_proy:
-        proyectado.render()
-    with tab_dashboard:
-        dashboard.render()
-    with tab_datos:
-        datos_lineal.render()
-    with tab_rel:
-        tablas_relacionadas.render()
-    with tab_config:
-        configuraciones.render()
-        auth_companies.render_gestion_equipo()
-    with tab_live:
-        en_vivo.render()
+             "Configuraciones"],
+            key="pestanas_principales",
+        )
+    tab_dashboard, tab_datos, tab_rel, tab_live, tab_proy, tab_config = pestañas
+    st.session_state["_app_tab_en_vivo_abierta"] = (
+        not carga_diferida or bool(getattr(tab_live, "open", True))
+    )
+    for tab, renderizador in (
+        (tab_dashboard, dashboard.render),
+        (tab_datos, datos_lineal.render),
+        (tab_rel, tablas_relacionadas.render),
+        (tab_live, en_vivo.render),
+        (tab_proy, proyectado.render),
+    ):
+        if not carga_diferida or bool(getattr(tab, "open", True)):
+            with tab:
+                renderizador()
+    if not carga_diferida or bool(getattr(tab_config, "open", True)):
+        with tab_config:
+            configuraciones.render()
+            auth_companies.render_gestion_equipo()
     # Chatbot flotante (abajo a la derecha): permanece disponible en todas las pestañas.
     arex.render()
 

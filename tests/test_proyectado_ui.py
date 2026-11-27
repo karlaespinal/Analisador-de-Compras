@@ -54,6 +54,7 @@ class PruebasInterfazProyectado(unittest.TestCase):
         app.session_state["map_maximo"] = "Máximo"
         app.session_state["map_ventas_ultimo"] = "M.12"
         app.session_state["map_ventas_actual"] = "M.1"
+        app.session_state["pestanas_principales"] = "📈 Proyectado"
 
         with patch.object(auth_session, "render_gate", return_value=True):
             app.run(timeout=20)
@@ -68,8 +69,29 @@ class PruebasInterfazProyectado(unittest.TestCase):
         self.assertEqual(len(resultado), 2)
         self.assertIn("Tendencia", resultado.columns)
         self.assertIn("Comentario de tendencia", resultado.columns)
+
+        app_dashboard = AppTest.from_file(str(archivo_app))
+        app_dashboard.session_state["df"] = df
+        app_dashboard.session_state["map_codigo"] = "SKU"
+        app_dashboard.session_state["map_stock"] = "Stock"
+        app_dashboard.session_state["map_minimo"] = "Mínimo"
+        app_dashboard.session_state["map_maximo"] = "Máximo"
+        app_dashboard.session_state["map_ventas_ultimo"] = "M.12"
+        app_dashboard.session_state["map_ventas_actual"] = "M.1"
+        app_dashboard.session_state["proy_resultado"] = df.assign(
+            Tendencia=["A Alza", "Moderada"],
+            **{"Tendencia (%)": [15.0, -2.0], "Comentario de tendencia": ["A Alza", "Moderada"]},
+        )
+        app_dashboard.session_state["proy_resultado_mapeo"] = {
+            "codigo": "SKU", "stock": "Stock", "minimo": "Mínimo", "tendencia": "Tendencia",
+        }
+        app_dashboard.session_state["pestanas_principales"] = "Dashboard"
+        app_dashboard.session_state["categorias_dashboard"] = "Ventas"
+        with patch.object(auth_session, "render_gate", return_value=True):
+            app_dashboard.run(timeout=20)
+        self.assertFalse(app_dashboard.exception)
         self.assertEqual(
-            set(app.session_state["dash_tendencias_filtro"]),
+            set(app_dashboard.session_state["dash_tendencias_filtro"]),
             {"A Alza", "Moderada", "Ventas Bajas"},
         )
 

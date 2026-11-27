@@ -17,7 +17,10 @@ from core.medicion_lectura import formatear_metricas, medir_dataframe
 from ui import catalogo_graficos as cg
 from ui import forecasting as forecasting_ui
 from ui import graficos as gf
-from ui.estilos import aviso, espacio, estado_vacio, fila_kpis, mostrar_df, tarjeta, titulo_seccion
+from ui.estilos import (
+    aviso, espacio, estado_vacio, fila_kpis, mostrar_df, pestañas_con_carga_diferida,
+    tarjeta, titulo_seccion,
+)
 from ui.lectura_cache import (
     contar_registros_cacheados,
     invalidar_cache_lectura,
@@ -51,6 +54,49 @@ ROLES_CATEGORIA = {
 }
 
 
+def _clave_cache_estado(df, m: dict) -> tuple:
+    roles = ("stock", "minimo", "maximo", "transito")
+    return (
+        id(df), tuple((rol, m.get(rol)) for rol in roles),
+        bool(st.session_state.get("cfg_transito_stock", False)),
+    )
+
+
+def _clave_cache_kpis(df, m: dict) -> tuple:
+    roles = ("stock", "minimo", "maximo", "transito", "costo", "sugerido", "leadtime")
+    return (
+        id(df), tuple((rol, m.get(rol)) for rol in roles),
+        bool(st.session_state.get("cfg_transito_stock", False)),
+    )
+
+
+def _estado_dashboard(df, m):
+    cache = st.session_state.setdefault("_dashboard_cache_rerun", {})
+    estados = cache.setdefault("estado_stock", {})
+    clave = _clave_cache_estado(df, m)
+    if clave not in estados:
+        estados[clave] = mt.estado_stock(df, m)
+    return estados[clave]
+
+
+def _kpis_dashboard(df, m, estado):
+    cache = st.session_state.setdefault("_dashboard_cache_rerun", {})
+    kpis = cache.setdefault("kpis", {})
+    clave = _clave_cache_kpis(df, m)
+    if clave not in kpis:
+        kpis[clave] = mt.calcular_kpis(df, m, estado)
+    return kpis[clave]
+
+
+def _opciones_unicas_dashboard(df, columna: str) -> list[str]:
+    cache = st.session_state.setdefault("_dashboard_cache_rerun", {})
+    valores = cache.setdefault("valores_unicos", {})
+    clave = (id(df), columna)
+    if clave not in valores:
+        valores[clave] = sorted(df[columna].dropna().astype(str).unique())
+    return valores[clave]
+
+
 def _slug(texto: str) -> str:
     return normalizar(texto)
 
@@ -79,6 +125,15 @@ def _mapa_integrado(df, m_base: dict, m_adicional: dict, columnas_adicionales: d
         if (not mapeo.get(rol) or mapeo[rol] not in df.columns) and integrada in df.columns:
             mapeo[rol] = integrada
     return mapeo
+
+
+def _combinar_fuentes_cache(df_base, df_manual, llave_base: str, llave_manual: str):
+    cache = st.session_state.setdefault("_dashboard_cache_rerun", {})
+    uniones = cache.setdefault("fuentes_integradas", {})
+    clave = (id(df_base), id(df_manual), llave_base, llave_manual)
+    if clave not in uniones:
+        uniones[clave] = combinar_fuentes(df_base, df_manual, llave_base, llave_manual)
+    return uniones[clave]
 
 
 def _columna_importe_compra(columnas) -> str | None:
@@ -165,12 +220,35 @@ def _datos_valor_compras_proveedor(df: pd.DataFrame, m: dict) -> tuple[pd.DataFr
 
 
 def _filtrar_fuente_categoria(df, m):
+    cache = st.session_state.setdefault("_dashboard_cache_rerun", {})
+    filtrados = cache.setdefault("fuentes_filtradas", {})
+    filtros = []
+    for rol, clave in (("procedencia", "f_proc"), ("grupo", "f_grupo"), ("proveedor", "f_prov")):
+        seleccion = st.session_state.get(clave) or []
+        if not isinstance(seleccion, (list, tuple, set, frozenset)):
+            seleccion = [seleccion]
+        columna = m.get(rol)
+        filtros.append((rol, columna, tuple(sorted(str(valor) for valor in seleccion))))
+    clave_cache = (id(df), tuple(filtros))
+    if clave_cache in filtrados:
+        return filtrados[clave_cache]
+
     filtrado = df
     for rol, clave in (("procedencia", "f_proc"), ("grupo", "f_grupo"), ("proveedor", "f_prov")):
         columna, seleccion = m.get(rol), st.session_state.get(clave) or []
+        if not isinstance(seleccion, (list, tuple, set, frozenset)):
+            seleccion = [seleccion]
         if columna and columna in filtrado.columns and seleccion:
             filtrado = filtrado[filtrado[columna].astype(str).isin(seleccion)]
+    filtrados[clave_cache] = filtrado
     return filtrado
+
+
+def _ya_filtrado_globalmente(df_categoria, df_filtrado, m_categoria, m_global) -> bool:
+    roles_filtro = ("procedencia", "grupo", "proveedor")
+    return df_categoria is df_filtrado and all(
+        m_categoria.get(rol) == m_global.get(rol) for rol in roles_filtro
+    )
 
 
 def _selector_sql_categoria(categoria: str, clave_fuente: str) -> None:
@@ -334,7 +412,7 @@ def _seleccion_manual(categoria: str, df_base, df_activo, m_activo: dict):
             llave_adicional = b.selectbox("Llave en tabla elegida", llaves_manual, key=kadicional,
                                           on_change=guardar_estado_persistente)
             try:
-                df_categoria, nombres_integrados = combinar_fuentes(
+                df_categoria, nombres_integrados = _combinar_fuentes_cache(
                     df_base, df_manual, llave_base, llave_adicional,
                 )
                 m_categoria = _mapa_integrado(df_categoria, m_activo, m_manual, nombres_integrados)
@@ -374,6 +452,56 @@ def _seleccion_manual(categoria: str, df_base, df_activo, m_activo: dict):
     return df_categoria, m_categoria
 
 
+def _datos_categoria_presentacion(categoria: str, df_base, df_activo, m_activo: dict):
+    """Resuelve la selección guardada sin renderizar los controles de categorías ocultas."""
+    slug = _slug(categoria)
+    fuentes = _fuentes_registradas()
+    seleccion = st.session_state.get(f"dash_fuente_{slug}", "Datos automáticos")
+    if seleccion == "Datos automáticos" or seleccion not in fuentes:
+        return df_activo, m_activo
+
+    fuente = fuentes[seleccion]
+    df_categoria = fuente["df"]
+    m_categoria = detectar_mapeo(list(df_categoria.columns))
+    integrar_key = f"dash_integrar_{slug}_{_slug(seleccion)}"
+    if st.session_state.get(integrar_key) and df_base is not None and not df_base.empty:
+        comunes = columnas_coincidentes(df_base, df_categoria)
+        llaves_base, llaves_manual = list(df_base.columns), list(df_categoria.columns)
+        if llaves_base and llaves_manual:
+            coincidencia = comunes[0] if comunes else (llaves_base[0], llaves_manual[0])
+            llave_base = st.session_state.get(
+                f"dash_llave_base_{slug}_{_slug(seleccion)}", coincidencia[0],
+            )
+            llave_manual = st.session_state.get(
+                f"dash_llave_adicional_{slug}_{_slug(seleccion)}", coincidencia[1],
+            )
+            if llave_base not in llaves_base:
+                llave_base = coincidencia[0]
+            if llave_manual not in llaves_manual:
+                llave_manual = coincidencia[1]
+            try:
+                df_categoria, nombres = _combinar_fuentes_cache(
+                    df_base, df_categoria, llave_base, llave_manual,
+                )
+                m_categoria = _mapa_integrado(
+                    df_categoria, m_activo, m_categoria, nombres,
+                )
+            except (ValueError, KeyError, TypeError):
+                df_categoria = fuente["df"]
+                m_categoria = detectar_mapeo(list(df_categoria.columns))
+
+    for rol in ROLES_CATEGORIA[categoria]:
+        clave = f"dash_map_{slug}_{_slug(seleccion)}_{rol}"
+        if clave in st.session_state:
+            columna = st.session_state[clave]
+            m_categoria[rol] = columna if columna in df_categoria.columns else None
+    for rol in ("_ventas_ultimo", "_ventas_actual"):
+        clave = f"dash_map_{slug}_{_slug(seleccion)}{rol}"
+        valor = st.session_state.get(clave, SIN_ASIGNAR)
+        m_categoria[rol] = valor if valor in df_categoria.columns else None
+    return df_categoria, m_categoria
+
+
 def _datos_indicadores_stock(df_base, df_activo, m_activo):
     """Resuelve la fuente seleccionada en Inventario para los KPIs globales de stock."""
     categoria = "Inventario"
@@ -404,7 +532,9 @@ def _datos_indicadores_stock(df_base, df_activo, m_activo):
             if llave_manual not in llaves_manual:
                 llave_manual = coincidencia[1]
             try:
-                df_kpis, nombres = combinar_fuentes(df_base, df_manual, llave_base, llave_manual)
+                df_kpis, nombres = _combinar_fuentes_cache(
+                    df_base, df_manual, llave_base, llave_manual,
+                )
                 m_kpis = _mapa_integrado(df_kpis, m_activo, m_kpis, nombres)
             except (ValueError, KeyError, TypeError):
                 df_kpis = df_manual
@@ -463,7 +593,7 @@ def _filtros(df, m):
             col = m.get(rol)
             with col_ui:
                 if col and col in df.columns:
-                    opciones = sorted(df[col].dropna().astype(str).unique())
+                    opciones = _opciones_unicas_dashboard(df, col)
                     st.session_state[clave] = [v for v in st.session_state.get(clave, []) if v in opciones]
                     sel = st.multiselect(etiqueta, opciones, key=clave, placeholder="Todos")
                     if sel: filtrado = filtrado[filtrado[col].astype(str).isin(sel)]
@@ -708,7 +838,7 @@ def _contenido_proveedores(df, m, estado, sufijo: str = "") -> None:
 
 
 def _contenido_finanzas(df, m, estado, moneda: str, sufijo: str = "") -> None:
-    k = mt.calcular_kpis(df, m, estado)
+    k = _kpis_dashboard(df, m, estado)
     valor = k.get("valor_inventario")
     sugerido = k.get("sugerido_valor")
     a, b = st.columns(2)
@@ -732,7 +862,7 @@ def _contenido_presentacion(contenidos: dict, moneda: str) -> None:
             continue
 
         df_categoria, m_categoria = datos
-        estado_categoria = mt.estado_stock(df_categoria, m_categoria)
+        estado_categoria = _estado_dashboard(df_categoria, m_categoria)
         if nombre == "Resumen":
             _contenido_resumen(df_categoria, m_categoria, estado_categoria, sufijo)
         elif nombre == "Ventas":
@@ -749,6 +879,9 @@ def _contenido_presentacion(contenidos: dict, moneda: str) -> None:
 
 
 def render() -> None:
+    st.session_state["_dashboard_cache_rerun"] = {
+        "estado_stock": {}, "kpis": {}, "valores_unicos": {},
+    }
     df = st.session_state.get("df")
     m = obtener_mapeo()
     if df is None or df.empty:
@@ -773,11 +906,11 @@ def render() -> None:
     if filtrado.empty:
         aviso("Ningún SKU coincide con los filtros seleccionados")
         return
-    estado = mt.estado_stock(filtrado, m)
-    k = mt.calcular_kpis(filtrado, m, estado)
+    estado = _estado_dashboard(filtrado, m)
+    k = _kpis_dashboard(filtrado, m, estado)
     df_stock, m_stock, total_stock, fuente_stock = _datos_indicadores_stock(df, filtrado, m)
-    estado_stock = mt.estado_stock(df_stock, m_stock)
-    k_stock = mt.calcular_kpis(df_stock, m_stock, estado_stock)
+    estado_stock = _estado_dashboard(df_stock, m_stock)
+    k_stock = _kpis_dashboard(df_stock, m_stock, estado_stock)
     k_compra = k
     proyectado = _resultado_proyectado()
     if proyectado is not None:
@@ -799,29 +932,49 @@ def render() -> None:
     st.markdown("### Centro de análisis")
     st.caption("Selecciona una categoría para explorar sus gráficos, indicadores y explicaciones.")
     nombres_categorias = list(CATEGORIAS)
-    tabs = st.tabs(nombres_categorias + [PRESENTACION])
-    contenidos_presentacion = {}
-    renderizadores = [_contenido_resumen, _contenido_ventas, _contenido_inventario, _contenido_compras, _contenido_proveedores]
-    for tab, nombre, renderizador in zip(tabs[:5], nombres_categorias[:5], renderizadores):
+    nombres_pestanas = nombres_categorias + [PRESENTACION]
+    tabs, carga_diferida = pestañas_con_carga_diferida(
+        nombres_pestanas, key="categorias_dashboard",
+    )
+    renderizadores = {
+        "Resumen": _contenido_resumen,
+        "Ventas": _contenido_ventas,
+        "Inventario": _contenido_inventario,
+        "Compras": _contenido_compras,
+        "Proveedores": _contenido_proveedores,
+        "Finanzas": _contenido_finanzas,
+    }
+    for tab, nombre in zip(tabs, nombres_pestanas):
+        if carga_diferida and not bool(getattr(tab, "open", True)):
+            continue
         with tab:
+            if nombre == PRESENTACION:
+                contenidos_presentacion = {}
+                for categoria in nombres_categorias:
+                    df_categoria, m_categoria = _datos_categoria_presentacion(
+                        categoria, df, filtrado, m,
+                    )
+                    filtrado_categoria = (
+                        df_categoria if _ya_filtrado_globalmente(
+                            df_categoria, filtrado, m_categoria, m,
+                        ) else _filtrar_fuente_categoria(df_categoria, m_categoria)
+                    )
+                    contenidos_presentacion[categoria] = (filtrado_categoria, m_categoria)
+                _contenido_presentacion(contenidos_presentacion, moneda)
+                continue
             _encabezado_categoria(nombre)
             df_categoria, m_categoria = _seleccion_manual(nombre, df, filtrado, m)
-            filtrado_categoria = _filtrar_fuente_categoria(df_categoria, m_categoria)
-            contenidos_presentacion[nombre] = (filtrado_categoria, m_categoria)
+            filtrado_categoria = (
+                df_categoria if _ya_filtrado_globalmente(
+                    df_categoria, filtrado, m_categoria, m,
+                ) else _filtrar_fuente_categoria(df_categoria, m_categoria)
+            )
             if filtrado_categoria.empty:
                 aviso("Ningún registro coincide con los filtros y la fuente de esta categoría")
                 continue
-            estado_categoria = mt.estado_stock(filtrado_categoria, m_categoria)
-            renderizador(filtrado_categoria, m_categoria, estado_categoria)
-    with tabs[5]:
-        _encabezado_categoria("Finanzas")
-        df_categoria, m_categoria = _seleccion_manual("Finanzas", df, filtrado, m)
-        filtrado_categoria = _filtrar_fuente_categoria(df_categoria, m_categoria)
-        contenidos_presentacion["Finanzas"] = (filtrado_categoria, m_categoria)
-        if filtrado_categoria.empty:
-            aviso("Ningún registro coincide con los filtros y la fuente de esta categoría")
-        else:
-            estado_categoria = mt.estado_stock(filtrado_categoria, m_categoria)
-            _contenido_finanzas(filtrado_categoria, m_categoria, estado_categoria, moneda)
-    with tabs[6]:
-        _contenido_presentacion(contenidos_presentacion, moneda)
+            estado_categoria = _estado_dashboard(filtrado_categoria, m_categoria)
+            renderizador = renderizadores[nombre]
+            if nombre == "Finanzas":
+                renderizador(filtrado_categoria, m_categoria, estado_categoria, moneda)
+            else:
+                renderizador(filtrado_categoria, m_categoria, estado_categoria)

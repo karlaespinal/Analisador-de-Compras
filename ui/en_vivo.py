@@ -222,6 +222,8 @@ def _panel(resultado: dict, fuente: str) -> None:
 
 @st.fragment(run_every="30s")
 def render() -> None:
+    if not st.session_state.get("_app_tab_en_vivo_abierta", True):
+        return
     st.markdown('<div class="live-header"><div><span class="live-dot"></span> AREX · MONITOREO COMERCIAL</div><span class="live-badge">EN VIVO</span></div>', unsafe_allow_html=True)
     st.caption("Seguimiento de ventas, detección de anomalías y señales de abastecimiento. Las fuentes SQL se consultan automáticamente cada 30 segundos mientras la sesión permanezca abierta.")
     _configurar_fuente()

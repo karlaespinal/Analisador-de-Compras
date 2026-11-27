@@ -2,11 +2,23 @@
 import unittest
 
 import pandas as pd
+from unittest.mock import patch
 
 from core.en_vivo import analizar_ventas, sugerir_campos_venta
+from ui import en_vivo
 
 
 class PruebasEnVivo(unittest.TestCase):
+    def test_fragmento_no_consulta_fuente_si_la_pestana_esta_cerrada(self):
+        estado_original = en_vivo.st.session_state
+        try:
+            en_vivo.st.session_state = {"_app_tab_en_vivo_abierta": False}
+            with patch.object(en_vivo, "_configurar_fuente") as configurar_fuente:
+                en_vivo.render()
+            configurar_fuente.assert_not_called()
+        finally:
+            en_vivo.st.session_state = estado_original
+
     def test_analiza_fechas_y_cantidades_con_formato_local(self):
         df = pd.DataFrame({
             "Fecha de venta": ["31/01/2025", "01/02/2025"],
