@@ -18,6 +18,7 @@ class PruebasRendimientoAutenticacion(unittest.TestCase):
             imagen.write_bytes(b"imagen de prueba")
             with (
                 patch.object(login, "_RUTAS_IMAGEN_LOGIN", (imagen,)),
+                patch.object(login.st, "get_option", return_value=False),
                 patch.object(login.st, "markdown") as markdown,
             ):
                 login._aplicar_estilos_login()
@@ -26,7 +27,23 @@ class PruebasRendimientoAutenticacion(unittest.TestCase):
             self.assertEqual(markdown.call_count, 2)
             self.assertEqual(login._css_login_cacheado.cache_info().misses, 1)
             self.assertEqual(login._css_login_cacheado.cache_info().hits, 1)
+            self.assertIn("data:image/jpeg;base64,", markdown.call_args.args[0])
         login._css_login_cacheado.cache_clear()
+
+    def test_fondo_estatico_usa_url_versionada_cuando_esta_habilitado(self):
+        with TemporaryDirectory() as carpeta:
+            imagen = Path(carpeta) / "login.jpg"
+            imagen.write_bytes(b"imagen de prueba")
+            modificado_ns = imagen.stat().st_mtime_ns
+            with (
+                patch.object(login, "_RUTA_IMAGEN_LOGIN_ESTATICA", imagen),
+                patch.object(login.st, "get_option", return_value=True),
+                patch.object(login.st, "markdown") as markdown,
+            ):
+                login._aplicar_estilos_login()
+
+        css = markdown.call_args.args[0]
+        self.assertIn(f'url("/app/static/login_hero.jpg?v={modificado_ns}")', css)
 
     def test_metricas_cuentan_llamadas_y_tiempos_sin_almacenar_datos(self):
         estado = {}
