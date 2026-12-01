@@ -95,7 +95,7 @@ _CSS_LOGIN = """
 }
 .st-key-auth_modo [role="tablist"] {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.4fr);
     gap: .4rem;
     width: 100%;
 }
@@ -105,6 +105,7 @@ _CSS_LOGIN = """
     align-items: center;
     justify-content: center;
     padding: .35rem .45rem;
+    white-space: nowrap;
     border: 1px solid #D7E1EC !important;
     border-radius: 10px !important;
     background: #F7F9FC !important;
@@ -168,7 +169,6 @@ _CSS_LOGIN = """
 """
 
 _NOMBRE_IMAGEN_LOGIN = "Business Growth Consultant for Scalable Revenue Systems.jpg"
-_RUTA_IMAGEN_LOGIN_ESTATICA = Path(__file__).resolve().parents[1] / "static" / "login_hero.jpg"
 _RUTAS_IMAGEN_LOGIN = (
     Path(__file__).resolve().parents[1] / "assets" / "login_hero.jpg",
     Path.home() / "Downloads" / _NOMBRE_IMAGEN_LOGIN,
@@ -322,16 +322,6 @@ _CSS_ANIMACION_ACCESO = """
 
 
 def _aplicar_estilos_login() -> None:
-    if st.get_option("server.enableStaticServing"):
-        try:
-            modificado_ns = _RUTA_IMAGEN_LOGIN_ESTATICA.stat().st_mtime_ns
-        except OSError:
-            pass
-        else:
-            fondo = f'url("/app/static/login_hero.jpg?v={modificado_ns}")'
-            st.markdown(_CSS_LOGIN.replace("__AREX_LOGIN_BACKGROUND__", fondo), unsafe_allow_html=True)
-            return
-
     for ruta in _RUTAS_IMAGEN_LOGIN:
         try:
             stat = ruta.stat()
