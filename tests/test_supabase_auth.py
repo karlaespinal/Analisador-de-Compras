@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import builtins
+import importlib
 import json
 import os
+import sys
+import types
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pandas as pd
 
@@ -14,6 +18,7 @@ from auth.session import _usuario_dict
 from auth import session as auth_session
 from config.settings import obtener_configuracion_supabase
 from core import estado
+from database import supabase_client
 from streamlit.testing.v1 import AppTest
 
 
@@ -57,6 +62,78 @@ class ClienteFalso:
 
 
 class PruebasSupabaseAuth(unittest.TestCase):
+    def test_cliente_supabase_se_crea_solo_al_acceder_a_un_atributo(self):
+        configuracion = SimpleNamespace(url="https://proyecto.example", anon_key="anon")
+        auth = object()
+        cliente_real = SimpleNamespace(auth=auth)
+        crear_cliente = Mock(return_value=cliente_real)
+        modulo_supabase = types.ModuleType("supabase")
+        modulo_supabase.create_client = crear_cliente
+        sesion = {}
+        importacion_real = builtins.__import__
+        importaciones_supabase = []
+
+        def observar_importacion(nombre, *args, **kwargs):
+            if nombre == "supabase":
+                importaciones_supabase.append(nombre)
+            return importacion_real(nombre, *args, **kwargs)
+
+        with (
+            patch.dict(sys.modules, {"supabase": modulo_supabase}),
+            patch.object(builtins, "__import__", side_effect=observar_importacion),
+        ):
+            importlib.reload(supabase_client)
+            self.assertEqual(importaciones_supabase, [])
+
+            with (
+                patch.object(supabase_client, "obtener_configuracion_supabase", return_value=configuracion),
+                patch.object(supabase_client.st, "session_state", sesion),
+            ):
+                cliente = supabase_client.obtener_cliente_supabase()
+
+                self.assertIsInstance(cliente, supabase_client.ClientePerezoso)
+                crear_cliente.assert_not_called()
+                self.assertNotIn("_supabase_cliente", sesion)
+                self.assertEqual(importaciones_supabase, [])
+
+                self.assertIs(cliente.auth, auth)
+                self.assertEqual(importaciones_supabase, ["supabase"])
+
+        crear_cliente.assert_called_once_with(configuracion.url, configuracion.anon_key)
+        self.assertIs(sesion["_supabase_cliente"], cliente_real)
+        self.assertIsNot(sesion["_supabase_cliente"], cliente)
+
+    def test_cliente_supabase_perezoso_guarda_error_y_rechaza_atributos_dunder(self):
+        configuracion = SimpleNamespace(url="https://proyecto.example", anon_key="anon")
+        sesion = {}
+        with (
+            patch.object(supabase_client, "obtener_configuracion_supabase", return_value=configuracion),
+            patch.object(supabase_client.st, "session_state", sesion),
+            patch.dict(sys.modules, {"supabase": None}),
+        ):
+            cliente = supabase_client.obtener_cliente_supabase()
+
+            with self.assertRaises(AttributeError):
+                getattr(cliente, "__atributo_interno__")
+            with self.assertRaises(RuntimeError):
+                cliente.auth
+
+        self.assertTrue(sesion["_supabase_error"])
+        self.assertNotIn("_supabase_cliente", sesion)
+
+    def test_cliente_supabase_reutiliza_cliente_con_la_misma_firma(self):
+        configuracion = SimpleNamespace(url="https://proyecto.example", anon_key="anon")
+        cliente_real = object()
+        sesion = {
+            "_supabase_cliente": cliente_real,
+            "_supabase_firma": (configuracion.url, configuracion.anon_key),
+        }
+        with (
+            patch.object(supabase_client, "obtener_configuracion_supabase", return_value=configuracion),
+            patch.object(supabase_client.st, "session_state", sesion),
+        ):
+            self.assertIs(supabase_client.obtener_cliente_supabase(), cliente_real)
+
     def test_configuracion_lee_variables_publicas_del_entorno(self):
         variables = {
             "SUPABASE_URL": "https://proyecto.example.supabase.co/",
@@ -178,21 +255,17 @@ class PruebasSupabaseAuth(unittest.TestCase):
         app = AppTest.from_file(str(app_path))
         with patch.object(auth_session, "obtener_cliente_supabase", return_value=cliente):
             app.run(timeout=20)
-            app.radio[0].set_value("Crear cuenta").run(timeout=20)
             etiquetas_registro = {element.label for element in app.text_input}
             self.assertTrue({
                 "Nombre completo", "Correo electrónico", "Contraseña", "Confirmar contraseña",
                 "Nombre de la empresa", "País", "Nombre comercial (opcional)",
             }.issubset(etiquetas_registro))
-
-            app.radio[0].set_value("Recuperar contraseña").run(timeout=20)
             self.assertTrue(any(element.label == "Correo electrónico" for element in app.text_input))
             self.assertTrue(any(
                 element.label == "Enviar enlace de recuperación" for element in app.button
             ))
-
-            app.radio[0].set_value("Iniciar sesión").run(timeout=20)
             self.assertTrue(any(element.label == "Iniciar sesión" for element in app.button))
+            self.assertEqual(len(app.tabs), 3)
             self.assertFalse(app.exception)
 
     def test_enlace_otp_muestra_nueva_contrasena_en_tarjeta_auth(self):

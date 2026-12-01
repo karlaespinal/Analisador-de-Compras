@@ -93,28 +93,32 @@ _CSS_LOGIN = """
     width: 100%;
     margin: .5rem 0 1.25rem;
 }
-.st-key-auth_modo [role="radiogroup"] {
+.st-key-auth_modo [role="tablist"] {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: .4rem;
     width: 100%;
 }
-.st-key-auth_modo [role="radiogroup"] label {
+.st-key-auth_modo [role="tab"] {
     display: flex;
     min-height: 42px;
     align-items: center;
     justify-content: center;
     padding: .35rem .45rem;
-    border: 1px solid #D7E1EC;
-    border-radius: 10px;
-    background: #F7F9FC;
+    border: 1px solid #D7E1EC !important;
+    border-radius: 10px !important;
+    background: #F7F9FC !important;
     color: #52657D !important;
     text-align: center;
 }
-.st-key-auth_modo [role="radiogroup"] label:has(input:checked) {
-    border-color: #3B82F6;
-    background: #EAF2FF;
+.st-key-auth_modo [role="tab"][aria-selected="true"] {
+    border-color: #3B82F6 !important;
+    background: #EAF2FF !important;
     color: #174A8B !important;
+}
+.st-key-auth_modo [data-baseweb="tab-highlight"],
+.st-key-auth_modo [data-baseweb="tab-border"] {
+    display: none !important;
 }
 .st-key-arex_auth_card [class*="st-key-auth_"] button {
     transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease;
@@ -158,12 +162,13 @@ _CSS_LOGIN = """
 @media (max-width: 540px) {
     .st-key-arex_auth_layout { min-height: 100svh; padding: 1rem; }
     .st-key-arex_auth_card { padding: 1.4rem 1.1rem 1.2rem; border-radius: 18px; }
-    .st-key-auth_modo [role="radiogroup"] { grid-template-columns: 1fr; }
+    .st-key-auth_modo [role="tablist"] { grid-template-columns: 1fr; }
 }
 </style>
 """
 
 _NOMBRE_IMAGEN_LOGIN = "Business Growth Consultant for Scalable Revenue Systems.jpg"
+_RUTA_IMAGEN_LOGIN_ESTATICA = Path(__file__).resolve().parents[1] / "static" / "login_hero.jpg"
 _RUTAS_IMAGEN_LOGIN = (
     Path(__file__).resolve().parents[1] / "assets" / "login_hero.jpg",
     Path.home() / "Downloads" / _NOMBRE_IMAGEN_LOGIN,
@@ -317,6 +322,16 @@ _CSS_ANIMACION_ACCESO = """
 
 
 def _aplicar_estilos_login() -> None:
+    if st.get_option("server.enableStaticServing"):
+        try:
+            modificado_ns = _RUTA_IMAGEN_LOGIN_ESTATICA.stat().st_mtime_ns
+        except OSError:
+            pass
+        else:
+            fondo = f'url("/app/static/login_hero.jpg?v={modificado_ns}")'
+            st.markdown(_CSS_LOGIN.replace("__AREX_LOGIN_BACKGROUND__", fondo), unsafe_allow_html=True)
+            return
+
     for ruta in _RUTAS_IMAGEN_LOGIN:
         try:
             stat = ruta.stat()
@@ -370,67 +385,73 @@ def _render(cliente) -> None:
                 st.success("Correo confirmado correctamente. Tu sesión está activa.")
             if st.session_state.pop("_auth_password_updated_message", False):
                 st.success("Contraseña actualizada. Inicia sesión con la nueva contraseña.")
-            modo = st.radio(
-                "Acceso a AREX",
-                ["Iniciar sesión", "Crear cuenta", "Recuperar contraseña"],
-                horizontal=True,
-                key="auth_modo",
+            with st.container(key="auth_modo"):
+                tab_inicio, tab_registro, tab_recuperacion = st.tabs(
+                    ["Iniciar sesión", "Crear cuenta", "Recuperar contraseña"]
+                )
+                with tab_registro:
+                    register.registrar_usuario(cliente)
+                with tab_recuperacion:
+                    password_reset.solicitar_recuperacion(cliente)
+                with tab_inicio:
+                    _formulario_inicio_sesion(cliente, inicio_pantalla)
+
+
+def _formulario_inicio_sesion(cliente, inicio_pantalla) -> None:
+    with st.form("auth_inicio_sesion", clear_on_submit=True, border=False):
+        correo = st.text_input("Correo electrónico", max_chars=254, key="auth_login_email")
+        contrasena = st.text_input(
+            "Contraseña", type="password", max_chars=128, key="auth_login_password"
+        )
+        enviar = st.form_submit_button(
+            "Iniciar sesión", type="primary", width="stretch", key="auth_login_submit",
+            disabled=bool(st.session_state.get("_auth_login_en_progreso")),
+        )
+    metricas.registrar_duracion("pantalla_login", time.perf_counter() - inicio_pantalla)
+    if not enviar:
+        return
+    if not correo.strip() or not contrasena:
+        st.error("Escribe tu correo y contraseña.")
+        return
+    metricas.marcar_inicio_login()
+    st.session_state["_auth_login_en_progreso"] = True
+    carga = st.empty()
+    mostrar_animacion_acceso("Verificando credenciales...", carga)
+    try:
+        respuesta = metricas.medir_operacion(
+            "supabase.sign_in",
+            lambda: cliente.auth.sign_in_with_password(
+                {"email": correo.strip().lower(), "password": contrasena}
+            ),
+            llamada_supabase=True,
+            remota=True,
+        )
+        usuario = getattr(respuesta, "user", None)
+        if usuario is None or not (
+            getattr(usuario, "email_confirmed_at", None) or getattr(usuario, "confirmed_at", None)
+        ):
+            metricas.medir_operacion(
+                "supabase.sign_out", cliente.auth.sign_out,
+                llamada_supabase=True, remota=True,
             )
-            if modo == "Crear cuenta":
-                register.registrar_usuario(cliente)
-            elif modo == "Recuperar contraseña":
-                password_reset.solicitar_recuperacion(cliente)
-            else:
-                with st.form("auth_inicio_sesion", clear_on_submit=True, border=False):
-                    correo = st.text_input("Correo electrónico", max_chars=254, key="auth_login_email")
-                    contrasena = st.text_input(
-                        "Contraseña", type="password", max_chars=128, key="auth_login_password"
-                    )
-                    enviar = st.form_submit_button(
-                        "Iniciar sesión", type="primary", width="stretch", key="auth_login_submit",
-                        disabled=bool(st.session_state.get("_auth_login_en_progreso")),
-                    )
-                metricas.registrar_duracion("pantalla_login", time.perf_counter() - inicio_pantalla)
-                if enviar:
-                    if not correo.strip() or not contrasena:
-                        st.error("Escribe tu correo y contraseña.")
-                        return
-                    metricas.marcar_inicio_login()
-                    st.session_state["_auth_login_en_progreso"] = True
-                    carga = st.empty()
-                    mostrar_animacion_acceso("Verificando credenciales...", carga)
-                    try:
-                        respuesta = metricas.medir_operacion(
-                            "supabase.sign_in",
-                            lambda: cliente.auth.sign_in_with_password(
-                                {"email": correo.strip().lower(), "password": contrasena}
-                            ),
-                            llamada_supabase=True,
-                            remota=True,
-                        )
-                        usuario = getattr(respuesta, "user", None)
-                        if usuario is None or not (
-                            getattr(usuario, "email_confirmed_at", None) or getattr(usuario, "confirmed_at", None)
-                        ):
-                            metricas.medir_operacion(
-                                "supabase.sign_out", cliente.auth.sign_out,
-                                llamada_supabase=True, remota=True,
-                            )
-                            metricas.registrar_error("correo_no_confirmado")
-                            metricas.cancelar_inicio_login()
-                            st.session_state.pop("_auth_login_en_progreso", None)
-                            carga.empty()
-                            st.error("Confirma tu correo antes de iniciar sesión.")
-                            return
-                        from auth.session import guardar_usuario_autenticado
-                        guardar_usuario_autenticado(usuario)
-                        st.session_state["_auth_login_en_progreso"] = True
-                        st.rerun()
-                    except Exception:
-                        metricas.cancelar_inicio_login()
-                        st.session_state.pop("_auth_login_en_progreso", None)
-                        carga.empty()
-                        st.error("No se pudo iniciar sesión. Revisa tus credenciales y confirma tu correo.")
+            metricas.registrar_error("correo_no_confirmado")
+            metricas.cancelar_inicio_login()
+            st.session_state.pop("_auth_login_en_progreso", None)
+            carga.empty()
+            st.error("Confirma tu correo antes de iniciar sesión.")
+            return
+        from auth.session import guardar_usuario_autenticado
+        guardar_usuario_autenticado(usuario)
+        st.session_state["_auth_login_en_progreso"] = True
+        st.rerun()
+    except Exception:
+        metricas.cancelar_inicio_login()
+        st.session_state.pop("_auth_login_en_progreso", None)
+        carga.empty()
+        if st.session_state.get("_supabase_error"):
+            st.error("No se pudo inicializar Supabase. Verifica la URL y la clave pública configuradas.")
+        else:
+            st.error("No se pudo iniciar sesión. Revisa tus credenciales y confirma tu correo.")
 
 
 def render_actualizar_contrasena(cliente) -> None:
