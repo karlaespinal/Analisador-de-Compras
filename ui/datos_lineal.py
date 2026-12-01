@@ -12,17 +12,30 @@ from ui import explorador_bd, integracion_datos
 
 LIMITE_EXCEL = 50_000  # por encima, la descarga en Excel se omite para no frenar la página
 FILAS_POR_PAGINA = 500
+MAX_BUSQUEDAS_CACHE = 8
 
 
 def _buscar_indices(df, texto: str) -> np.ndarray | None:
     """Busca por columnas, manteniendo solo una máscara en memoria en cada iteración."""
     if not texto:
         return None
+    cache = st.session_state.get("_datos_lineal_busqueda_cache")
+    if not isinstance(cache, dict) or cache.get("df") is not df:
+        cache = {"df": df, "busquedas": {}}
+        st.session_state["_datos_lineal_busqueda_cache"] = cache
+    busquedas = cache["busquedas"]
+    if texto in busquedas:
+        return busquedas[texto]
+
     coincidencias = np.zeros(len(df), dtype=bool)
     for columna in df.columns:
         valores = df[columna].astype("string")
         coincidencias |= valores.str.contains(texto, case=False, na=False, regex=False).to_numpy(dtype=bool)
-    return np.flatnonzero(coincidencias)
+    indices = np.flatnonzero(coincidencias)
+    busquedas[texto] = indices
+    while len(busquedas) > MAX_BUSQUEDAS_CACHE:
+        busquedas.pop(next(iter(busquedas)))
+    return indices
 
 
 def _filas_filtradas(df, indices: np.ndarray | None, columnas: list[str] | None = None):
@@ -38,6 +51,32 @@ def _exportar_xlsx(df, indices: np.ndarray | None, columnas: list[str] | None) -
     return exportar_excel(_filas_filtradas(df, indices, columnas))
 
 
+def _actualizar_fuente_y_refrescar(accion) -> None:
+    df_anterior = st.session_state.get("df")
+    fuentes_anteriores = st.session_state.get("df_fuentes")
+    accion()
+    if (st.session_state.get("df") is not df_anterior
+            or st.session_state.get("df_fuentes") is not fuentes_anteriores):
+        # La fuente activa alimenta Dashboard, Proyectado, alertas y Arex en otros fragments.
+        st.rerun()
+
+
+def _al_subir_archivo_y_refrescar() -> None:
+    _actualizar_fuente_y_refrescar(al_subir_archivo)
+
+
+def _releer_archivo_y_refrescar() -> None:
+    _actualizar_fuente_y_refrescar(releer_archivo)
+
+
+def _cargar_demo_y_refrescar() -> None:
+    _actualizar_fuente_y_refrescar(cargar_demo)
+
+
+def _limpiar_datos_y_refrescar() -> None:
+    _actualizar_fuente_y_refrescar(limpiar_datos)
+
+
 def _importacion(df) -> None:
     c_archivo, c_bd = st.columns([2, 1], gap="medium")
 
@@ -45,23 +84,23 @@ def _importacion(df) -> None:
         titulo_seccion("Importar archivo", "Excel (.xlsx, .xlsm) o CSV. Las columnas se detectan automáticamente.")
         n = st.session_state.get("uploader_n", 0)
         st.file_uploader("Archivo", type=EXTENSIONES, key=f"uploader_{n}",
-                         on_change=al_subir_archivo, label_visibility="collapsed")
+                         on_change=_al_subir_archivo_y_refrescar, label_visibility="collapsed")
 
         if st.session_state.get("origen") == "archivo":
             hojas = st.session_state.get("hojas") or []
             c1, c2, _ = st.columns([1.3, 1, 1.2])
             if hojas:
-                c1.selectbox("Hoja", hojas, key="hoja_sel", on_change=releer_archivo)
+                c1.selectbox("Hoja", hojas, key="hoja_sel", on_change=_releer_archivo_y_refrescar)
             c2.number_input("Fila de encabezados", min_value=1, max_value=50, step=1,
-                            key="fila_enc", on_change=releer_archivo)
+                            key="fila_enc", on_change=_releer_archivo_y_refrescar)
 
         error = st.session_state.pop("error_carga", None)
         if error:
             st.toast(error, icon="⚠️")
 
         b1, b2, _ = st.columns([1, 1, 1.4])
-        b1.button("Cargar datos de ejemplo", on_click=cargar_demo, key="btn_demo_datos")
-        b2.button("Limpiar datos", on_click=limpiar_datos, key="btn_limpiar", disabled=df is None)
+        b1.button("Cargar datos de ejemplo", on_click=_cargar_demo_y_refrescar, key="btn_demo_datos")
+        b2.button("Limpiar datos", on_click=_limpiar_datos_y_refrescar, key="btn_limpiar", disabled=df is None)
         if df is not None and st.session_state.get("origen") == "archivo":
             archivo = st.session_state.get("archivo_nombre") or "Datos activos"
             hoja = st.session_state.get("hoja_sel") or "CSV / datos"
@@ -70,6 +109,8 @@ def _importacion(df) -> None:
                 try:
                     registrar_fuente(df, nombre_fuente, "archivo", f"Archivo · {nombre_fuente}")
                     st.toast(f"«{nombre_fuente}» ya está disponible para las categorías del Dashboard.", icon="✅")
+                    # La fuente registrada aparece en el fragment independiente de Dashboard.
+                    st.rerun()
                 except Exception as exc:
                     st.toast(str(exc), icon="⚠️")
 
@@ -162,6 +203,7 @@ def _tabla(df, fuente_key: str = "activa", nombre: str | None = None) -> None:
                 st.caption("Calcula el perfil cuando necesites estadísticas sobre todas las filas.")
 
 
+@st.fragment
 def render() -> None:
     """Cada fuente conserva su propio conjunto de datos y vista."""
     fuentes = st.session_state.setdefault("df_fuentes", {})

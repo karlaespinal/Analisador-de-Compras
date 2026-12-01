@@ -5,7 +5,7 @@ import pandas as pd
 from streamlit.testing.v1 import AppTest
 from unittest.mock import patch
 
-from auth import session as auth_session
+from auth import companies as auth_companies, session as auth_session
 from ui import (
     alertas, arex, configuraciones, dashboard, datos_lineal, en_vivo, proyectado,
     graficos, tablas_relacionadas,
@@ -131,11 +131,12 @@ _contenido_clasificacion_abc()
             self.assertFalse(app.exception)
             self.assertTrue(any("Presentación ejecutiva" in str(element.value) for element in app.markdown))
 
-    def test_solo_renderiza_la_pestana_principal_activa_y_mantiene_los_bloques_globales(self):
+    def test_renderiza_todas_las_pestanas_principales_y_mantiene_los_bloques_globales(self):
         archivo_app = Path(__file__).resolve().parents[1] / "app.py"
         app = AppTest.from_file(str(archivo_app))
         with (
             patch.object(auth_session, "render_gate", return_value=True),
+            patch.object(auth_companies, "render_gestion_equipo"),
             patch.object(alertas, "render") as render_alertas,
             patch.object(arex, "render") as render_arex,
             patch.object(dashboard, "render") as render_dashboard,
@@ -149,11 +150,11 @@ _contenido_clasificacion_abc()
 
         self.assertFalse(app.exception)
         self.assertEqual(render_dashboard.call_count, 1)
-        self.assertEqual(render_datos.call_count, 0)
-        self.assertEqual(render_relaciones.call_count, 0)
-        self.assertEqual(render_en_vivo.call_count, 0)
-        self.assertEqual(render_proyectado.call_count, 0)
-        self.assertEqual(render_configuraciones.call_count, 0)
+        self.assertEqual(render_datos.call_count, 1)
+        self.assertEqual(render_relaciones.call_count, 1)
+        self.assertEqual(render_en_vivo.call_count, 1)
+        self.assertEqual(render_proyectado.call_count, 1)
+        self.assertEqual(render_configuraciones.call_count, 1)
         self.assertEqual(render_alertas.call_count, 1)
         self.assertEqual(render_arex.call_count, 1)
 

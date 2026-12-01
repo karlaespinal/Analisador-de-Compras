@@ -1,32 +1,51 @@
 """Lectura de membresías y gestión de usuarios dentro de la empresa activa."""
 from __future__ import annotations
 
-import pandas as pd
+import time
+
 import streamlit as st
+
+from auth import metricas
 
 
 def _obtener_membresias_tablas(cliente, usuario_id: str) -> list[dict]:
-    respuesta = cliente.table("empresa_usuarios").select(
+    consulta = cliente.table("empresa_usuarios").select(
         "empresa_id, rol_id, activo, empresas!inner(id, nombre, nombre_comercial, pais), roles!inner(id, codigo, nombre)"
-    ).eq("usuario_id", usuario_id).eq("activo", True).execute()
+    ).eq("usuario_id", usuario_id).eq("activo", True)
+    respuesta = metricas.medir_operacion(
+        "supabase.membresias_legacy", consulta.execute,
+        llamada_supabase=True, remota=True,
+    )
     filas = respuesta.data or []
     membresias = [
         {**fila, "empresa": fila.get("empresas"), "rol": fila.get("roles")}
         for fila in filas if fila.get("empresas") and fila.get("roles")
     ]
-    perfil_resp = cliente.table("perfiles").select("rol_global_id").eq(
+    perfil_consulta = cliente.table("perfiles").select("rol_global_id").eq(
         "usuario_id", usuario_id
-    ).limit(1).execute()
+    ).limit(1)
+    perfil_resp = metricas.medir_operacion(
+        "supabase.perfil_legacy", perfil_consulta.execute,
+        llamada_supabase=True, remota=True,
+    )
     perfiles = perfil_resp.data or []
     if not perfiles or not perfiles[0].get("rol_global_id"):
         return membresias
-    rol_resp = cliente.table("roles").select("id, codigo, nombre").eq(
+    rol_consulta = cliente.table("roles").select("id, codigo, nombre").eq(
         "id", perfiles[0]["rol_global_id"]
-    ).limit(1).execute()
+    ).limit(1)
+    rol_resp = metricas.medir_operacion(
+        "supabase.rol_global_legacy", rol_consulta.execute,
+        llamada_supabase=True, remota=True,
+    )
     roles = rol_resp.data or []
     if not roles or roles[0].get("codigo") != "superadmin_arex":
         return membresias
-    empresas_resp = cliente.table("empresas").select("id, nombre, nombre_comercial, pais").execute()
+    empresas_resp = metricas.medir_operacion(
+        "supabase.empresas_legacy",
+        lambda: cliente.table("empresas").select("id, nombre, nombre_comercial, pais").execute(),
+        llamada_supabase=True, remota=True,
+    )
     rol_global = roles[0]
     return [
         {
@@ -72,14 +91,25 @@ def _normalizar_contexto_rpc(datos) -> list[dict] | None:
 
 def obtener_membresias(cliente, usuario_id: str) -> list[dict]:
     """Obtiene contexto con una RPC RLS; usa las consultas anteriores si no está disponible."""
+    inicio = time.perf_counter()
     try:
-        respuesta = cliente.rpc("obtener_contexto_usuario").execute()
+        respuesta = metricas.medir_operacion(
+            "supabase.rpc_contexto_usuario",
+            lambda: cliente.rpc("obtener_contexto_usuario").execute(),
+            llamada_supabase=True, remota=True,
+        )
         membresias = _normalizar_contexto_rpc(respuesta.data)
         if membresias is not None:
             return membresias
     except Exception:
         pass
-    return _obtener_membresias_tablas(cliente, usuario_id)
+    finally:
+        metricas.registrar_duracion("consulta_contexto_membresias", time.perf_counter() - inicio)
+    inicio_fallback = time.perf_counter()
+    try:
+        return _obtener_membresias_tablas(cliente, usuario_id)
+    finally:
+        metricas.registrar_duracion("fallback_membresias", time.perf_counter() - inicio_fallback)
 
 
 def _revalidar_administrador(cliente, empresa_id: str) -> bool:
@@ -128,6 +158,8 @@ def render_gestion_equipo() -> None:
                 "Estado": "Activo" if miembro["activo"] else "Inactivo",
             })
         if tabla:
+            import pandas as pd
+
             st.dataframe(pd.DataFrame(tabla), hide_index=True, use_container_width=True)
 
         roles_empresa = {

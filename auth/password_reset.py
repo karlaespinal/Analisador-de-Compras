@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import streamlit as st
 
+from auth import metricas
 from config.settings import obtener_configuracion_supabase
 
 
@@ -20,7 +21,11 @@ def solicitar_recuperacion(cliente) -> None:
     configuracion = obtener_configuracion_supabase()
     opciones = {"redirect_to": configuracion.redirect_url} if configuracion and configuracion.redirect_url else None
     try:
-        cliente.auth.reset_password_for_email(correo.strip().lower(), options=opciones)
+        metricas.medir_operacion(
+            "supabase.solicitar_recuperacion",
+            lambda: cliente.auth.reset_password_for_email(correo.strip().lower(), options=opciones),
+            llamada_supabase=True, remota=True,
+        )
     except Exception:
         pass
     st.success("Si el correo está registrado, recibirás instrucciones para recuperar la contraseña.")
@@ -36,7 +41,13 @@ def procesar_enlace_otp(cliente) -> bool:
     if not token_hash or tipo not in ("email", "signup", "recovery", "invite"):
         return False
     try:
-        respuesta = cliente.auth.verify_otp({"token_hash": token_hash, "type": "email" if tipo == "signup" else tipo})
+        respuesta = metricas.medir_operacion(
+            "supabase.verify_otp",
+            lambda: cliente.auth.verify_otp({
+                "token_hash": token_hash, "type": "email" if tipo == "signup" else tipo,
+            }),
+            llamada_supabase=True, remota=True,
+        )
     except Exception:
         st.query_params.clear()
         st.error("El enlace de verificación venció o ya fue utilizado. Solicita uno nuevo.")
@@ -74,8 +85,15 @@ def actualizar_contrasena(cliente) -> None:
         st.error("Las contraseñas no coinciden.")
         return
     try:
-        cliente.auth.update_user({"password": nueva})
-        cliente.auth.sign_out()
+        metricas.medir_operacion(
+            "supabase.actualizar_contrasena",
+            lambda: cliente.auth.update_user({"password": nueva}),
+            llamada_supabase=True, remota=True,
+        )
+        metricas.medir_operacion(
+            "supabase.sign_out", cliente.auth.sign_out,
+            llamada_supabase=True, remota=True,
+        )
         from auth.session import CLAVES_AUTENTICACION, limpiar_datos_aplicacion
         limpiar_datos_aplicacion()
         for clave in CLAVES_AUTENTICACION:

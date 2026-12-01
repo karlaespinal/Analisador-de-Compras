@@ -32,6 +32,27 @@ INFO: dict[str, tuple[str, str, tuple[str, ...]]] = {
 }
 
 ALTO_AMPLIADO = 480
+MAX_CACHE_VENTAS = 1
+
+
+def _resumen_ventas_cacheado(df: pd.DataFrame, columnas: list[str]) -> tuple[pd.Series, list[float]]:
+    """Convierte ventas una sola vez por fuente estable y reutiliza sus agregados."""
+    cache = st.session_state.get("_catalogo_ventas_cache")
+    if not isinstance(cache, dict):
+        cache = {}
+        st.session_state["_catalogo_ventas_cache"] = cache
+    clave = (id(df), tuple(columnas))
+    entrada = cache.get(clave)
+    if isinstance(entrada, tuple) and len(entrada) == 3 and entrada[0] is df:
+        return entrada[1], entrada[2]
+
+    matriz = df[columnas].apply(pd.to_numeric, errors="coerce").fillna(0)
+    ventas_fila = matriz.clip(lower=0).sum(axis=1)
+    totales = [float(matriz[columna].sum()) for columna in columnas]
+    cache[clave] = (df, ventas_fila, totales)
+    while len(cache) > MAX_CACHE_VENTAS:
+        cache.pop(next(iter(cache)))
+    return ventas_fila, totales
 
 
 @dataclass
@@ -98,7 +119,8 @@ def construir(gid: str, df: pd.DataFrame, m: dict, estado: pd.Series | None, alt
             g.datos = ventas_fecha
             g.chart = gf.area(g.datos, "Fecha", "Unidades", temporal=True, **kw)
         elif cols:
-            g.datos = mt.ventas_mensuales(df, cols)
+            _, totales = _resumen_ventas_cacheado(df, cols)
+            g.datos = pd.DataFrame({"Mes": cols, "Unidades": totales})
             g.chart = gf.area(g.datos, "Mes", "Unidades", **kw)
         else:
             g.datos = ventas_fecha if ventas_fecha is not None else mt.ventas_por_fecha(
@@ -138,7 +160,7 @@ def construir(gid: str, df: pd.DataFrame, m: dict, estado: pd.Series | None, alt
         if not columnas:
             g.aviso = "No se encontraron columnas de ventas históricas para estimar la rotación"
         else:
-            ventas = df[columnas].apply(pd.to_numeric, errors="coerce").fillna(0).clip(lower=0).sum(axis=1)
+            ventas, _ = _resumen_ventas_cacheado(df, columnas)
             posiciones = ventas.reset_index(drop=True).sort_values(
                 ascending=True, kind="stable",
             ).head(12).index

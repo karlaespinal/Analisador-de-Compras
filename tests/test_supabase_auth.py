@@ -71,7 +71,7 @@ class PruebasSupabaseAuth(unittest.TestCase):
         self.assertEqual(configuracion.redirect_url, "https://arex.example.app")
 
     def test_estado_restaurado_se_filtra_por_usuario_y_empresa(self):
-        cliente = ClienteFalso({"cfg_hist": 6, "ui_tema": "Midnight Pro"})
+        cliente = ClienteFalso({"cfg_hist": 6, "preferencia_personal": "valor"})
         sesion = {
             "_supabase_cliente": cliente,
             "_auth_usuario_id": "usuario-a",
@@ -80,7 +80,7 @@ class PruebasSupabaseAuth(unittest.TestCase):
         with patch.object(estado.st, "session_state", sesion):
             preferencias = estado._restaurar_estado()
 
-        self.assertEqual(preferencias, {"cfg_hist": 6, "ui_tema": "Midnight Pro"})
+        self.assertEqual(preferencias, {"cfg_hist": 6, "preferencia_personal": "valor"})
         self.assertEqual(cliente.consultas[0][0:3], (
             "preferencias_usuario", "select", {"usuario_id": "usuario-a", "empresa_id": "empresa-a"},
         ))

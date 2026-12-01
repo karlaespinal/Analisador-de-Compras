@@ -7,7 +7,7 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from auth import session as auth_session
 from auth import logout as auth_logout
@@ -64,17 +64,19 @@ class AuthFalsa:
 
 
 class ClienteAuthFalso:
-    def __init__(self, contexto=None, auth=None):
+    def __init__(self, contexto=None, auth=None, bloqueado=False):
         self.auth = auth or AuthFalsa()
         self.contexto = contexto or _contexto()
+        self.bloqueado = bloqueado
         self.rpc_llamadas = 0
         self.rpc_nombres = []
 
     def rpc(self, nombre):
         self.rpc_llamadas += 1
         self.rpc_nombres.append(nombre)
+        datos = self.bloqueado if nombre == "arex_usuario_actual_bloqueado" else self.contexto
         return SimpleNamespace(
-            execute=lambda: SimpleNamespace(data=self.contexto),
+            execute=lambda: SimpleNamespace(data=datos),
         )
 
 
@@ -132,12 +134,17 @@ class PruebasCacheAutenticacion(unittest.TestCase):
         for _ in range(10):
             self.assertTrue(self._render_gate_con_cliente(cliente, estado))
         self.assertEqual(cliente.auth.get_user_llamadas, 1)
-        self.assertEqual(cliente.rpc_llamadas, 1)
+        self.assertEqual(cliente.rpc_llamadas, 2)
+        metricas_auth = estado["_auth_metricas"]
+        self.assertEqual(metricas_auth["solicitudes_remotas"], 3)
+        self.assertEqual(metricas_auth["llamadas_supabase"], 14)
 
         estado["_auth_validado_en"] = time.monotonic() - auth_session.TTL_VALIDACION_SEGUNDOS - 1
         self.assertTrue(self._render_gate_con_cliente(cliente, estado))
         self.assertEqual(cliente.auth.get_user_llamadas, 2)
-        self.assertEqual(cliente.rpc_llamadas, 2)
+        self.assertEqual(cliente.rpc_llamadas, 4)
+        self.assertEqual(metricas_auth["solicitudes_remotas"], 6)
+        self.assertEqual(metricas_auth["llamadas_supabase"], 18)
 
     def test_token_a_menos_de_sesenta_segundos_se_renueva_antes_de_usar_cache(self):
         cliente = ClienteAuthFalso(auth=AuthFalsa(expiracion=time.time() + 30))
@@ -154,6 +161,52 @@ class PruebasCacheAutenticacion(unittest.TestCase):
         self.assertEqual(cliente.auth.refresh_llamadas, 1)
         self.assertEqual(cliente.auth.get_user_llamadas, 0)
         self.assertEqual(cliente.rpc_llamadas, 0)
+
+    def test_sesion_expirada_se_renueva_antes_de_usar_contexto_cacheado(self):
+        cliente = ClienteAuthFalso(auth=AuthFalsa(expiracion=time.time() - 30))
+        estado = {
+            "_auth_usuario_id": "usuario-1",
+            "_auth_usuario": {
+                "id": "usuario-1", "email": "usuario@example.com", "email_confirmado": True,
+            },
+            "_auth_membresias": _contexto()["membresias"],
+            "_auth_validado_en": time.monotonic(),
+        }
+
+        self.assertTrue(self._render_gate_con_cliente(cliente, estado))
+
+        self.assertEqual(cliente.auth.refresh_llamadas, 1)
+        self.assertEqual(cliente.auth.get_user_llamadas, 0)
+        self.assertEqual(cliente.rpc_llamadas, 0)
+
+    def test_usuario_con_varias_empresas_puede_seleccionar_membresia_autorizada(self):
+        primera = _contexto()["membresias"][0]
+        segunda = {
+            **primera,
+            "empresa_id": "empresa-2",
+            "rol_id": "rol-2",
+            "empresa": {"id": "empresa-2", "nombre": "Empresa dos"},
+            "rol": {"id": "rol-2", "codigo": "analista", "nombre": "Analista"},
+        }
+        estado = {
+            "_auth_empresa_selector": "empresa-2",
+            "_auth_usuario": {"email": "usuario@example.com"},
+        }
+        sidebar = Mock()
+        sidebar.selectbox.return_value = "empresa-2"
+        sidebar.button.return_value = False
+
+        with (
+            patch.object(auth_session.st, "session_state", estado),
+            patch.object(auth_session.st, "sidebar", sidebar),
+        ):
+            acceso = auth_session._mostrar_empresa_activa(
+                object(), "usuario-1", [primera, segunda],
+            )
+
+        self.assertTrue(acceso)
+        self.assertEqual(estado["_auth_empresa_id"], "empresa-2")
+        self.assertEqual(estado["_auth_rol_actual"], "analista")
 
     def test_fallo_de_refresh_cierra_sesion_y_descarta_cache(self):
         class AuthRefreshFalla(AuthFalsa):
@@ -223,7 +276,30 @@ class PruebasCacheAutenticacion(unittest.TestCase):
         self.assertFalse(permitido)
         self.assertEqual(estado["_auth_rol_actual"], "analista")
         self.assertEqual(cliente.auth.get_user_llamadas, 1)
-        self.assertEqual(cliente.rpc_llamadas, 1)
+        self.assertEqual(cliente.rpc_llamadas, 2)
+
+    def test_usuario_bloqueado_se_expulsa_en_la_siguiente_revalidacion(self):
+        cliente = ClienteAuthFalso(bloqueado=True)
+        estado = {
+            "_auth_usuario_id": "usuario-1",
+            "_auth_empresa_id": "empresa-1",
+            "_auth_rol_actual": "admin_empresa",
+            "_auth_usuario": {
+                "id": "usuario-1", "email": "usuario@example.com", "email_confirmado": True,
+            },
+            "_auth_membresias": _contexto()["membresias"],
+            "_auth_validado_en": time.monotonic(),
+        }
+        with (
+            patch.object(auth_session.st, "session_state", estado),
+            patch.object(auth_session.login, "render"),
+        ):
+            permitido = auth_session.revalidar_contexto_actual(cliente, "empresa-1")
+
+        self.assertFalse(permitido)
+        self.assertEqual(cliente.auth.sign_out_llamadas, 1)
+        self.assertEqual(cliente.rpc_nombres, ["arex_usuario_actual_bloqueado"])
+        self.assertNotIn("_auth_usuario_id", estado)
 
     def test_rpc_ausente_usa_consultas_de_membresia_compatibles(self):
         membresias = obtener_membresias(ClienteLegacyFalso(), "usuario-1")
@@ -258,6 +334,59 @@ class PruebasCacheAutenticacion(unittest.TestCase):
             auth_logout.cerrar_sesion(cliente)
         self.assertEqual(estado_logout, {})
         self.assertEqual(cliente.auth.sign_out_llamadas, 1)
+
+    def test_cambiar_usuario_limpia_empresa_y_datos_del_usuario_anterior(self):
+        estado = {
+            "_auth_usuario_id": "usuario-anterior",
+            "_auth_empresa_id": "empresa-anterior",
+            "_auth_rol_actual": "admin_empresa",
+            "_auth_empresa_selector": "empresa-anterior",
+            "_auth_validado_en": time.monotonic(),
+            "_auth_membresias": _contexto()["membresias"],
+            "_auth_metricas": {"reruns": 1},
+            "df": object(),
+        }
+        usuario_nuevo = SimpleNamespace(
+            id="usuario-nuevo", email="nuevo@example.com", email_confirmed_at="2026-01-01",
+            confirmed_at=None, user_metadata={},
+        )
+        with patch.object(auth_session.st, "session_state", estado):
+            auth_session.guardar_usuario_autenticado(usuario_nuevo)
+
+        self.assertEqual(estado["_auth_usuario_id"], "usuario-nuevo")
+        self.assertNotIn("_auth_empresa_id", estado)
+        self.assertNotIn("_auth_rol_actual", estado)
+        self.assertNotIn("_auth_empresa_selector", estado)
+        self.assertNotIn("_auth_membresias", estado)
+        self.assertNotIn("df", estado)
+        self.assertEqual(estado["_auth_metricas"], {"reruns": 1})
+
+    def test_dos_sesiones_usan_usuario_y_cliente_independientes(self):
+        cliente_a = ClienteAuthFalso()
+        cliente_b = ClienteAuthFalso(contexto={
+            "membresias": [{
+                **_contexto()["membresias"][0],
+                "empresa_id": "empresa-b",
+                "empresa": {"id": "empresa-b", "nombre": "Empresa B"},
+            }],
+            "rol_global": None,
+            "empresas": [],
+        }, auth=AuthFalsa(SimpleNamespace(
+            id="usuario-b", email="b@example.com", email_confirmed_at="2026-01-01",
+            confirmed_at=None, user_metadata={},
+        )))
+        estado_a = {"_auth_usuario_id": "usuario-1"}
+        estado_b = {"_auth_usuario_id": "usuario-b"}
+
+        self.assertTrue(self._render_gate_con_cliente(cliente_a, estado_a))
+        self.assertTrue(self._render_gate_con_cliente(cliente_b, estado_b))
+
+        self.assertEqual(estado_a["_auth_usuario"]["id"], "usuario-1")
+        self.assertEqual(estado_b["_auth_usuario"]["id"], "usuario-b")
+        self.assertEqual(cliente_a.auth.get_user_llamadas, 1)
+        self.assertEqual(cliente_b.auth.get_user_llamadas, 1)
+        self.assertEqual(cliente_a.rpc_llamadas, 2)
+        self.assertEqual(cliente_b.rpc_llamadas, 2)
 
     def test_migracion_rpc_es_invoker_y_respeta_rls(self):
         ruta = Path(__file__).resolve().parents[1] / "supabase" / "migrations" / "20261126000200_contexto_usuario.sql"

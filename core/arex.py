@@ -220,17 +220,91 @@ def construir_contexto(df: pd.DataFrame | None, mapeo: dict, seccion: str,
                 "La aplicación conserva sus opciones de carga de Excel/CSV.\n\n"
                 + "\n".join(_resumen_aplicacion()))
 
-    vista = df.copy()
+    filtros = []
     filtros_aplicados = []
     if seccion == "Dashboard":
         for rol, key, label in (("procedencia", "f_proc", "Procedencia"),
                                 ("grupo", "f_grupo", "Grupo"),
                                 ("proveedor", "f_prov", "Proveedor")):
-            col = mapeo.get(rol)
-            selected = st.session_state.get(key, [])
-            if col in vista.columns and selected:
-                vista = vista[vista[col].astype(str).isin(selected)]
-                filtros_aplicados.append(f"{label}: {', '.join(map(str, selected))}")
+            columna = mapeo.get(rol)
+            seleccion = st.session_state.get(key, []) or []
+            if not isinstance(seleccion, (list, tuple, set, frozenset)):
+                seleccion = [seleccion]
+            seleccion_visible = tuple(str(valor) for valor in seleccion)
+            seleccion_clave = tuple(sorted(seleccion_visible))
+            filtros.append((rol, columna, seleccion_clave))
+            if columna in df.columns and seleccion_visible:
+                filtros_aplicados.append(f"{label}: {', '.join(seleccion_visible)}")
+
+    clave_datos = (
+        seccion, tuple(sorted((str(rol), repr(columna)) for rol, columna in mapeo.items())),
+        tuple(filtros), moneda, empresa,
+        bool(st.session_state.get("cfg_transito_stock", False)),
+        st.session_state.get("_auth_usuario_id"), st.session_state.get("_auth_empresa_id"),
+    )
+    cache = st.session_state.get("_arex_contexto_datos_cache")
+    if isinstance(cache, dict) and cache.get("fuente") is df and cache.get("clave") == clave_datos:
+        filas_visibles = cache["filas"]
+        perfil, resumen_dashboard, partes_adicionales = (
+            cache["perfil"], cache["resumen"], cache["adicionales"],
+        )
+    else:
+        mascara = None
+        for _, columna, seleccion in filtros:
+            if columna in df.columns and seleccion:
+                actual = df[columna].astype(str).isin(seleccion)
+                mascara = actual if mascara is None else mascara & actual
+        vista = df.loc[mascara] if mascara is not None else df
+        filas_visibles = len(vista)
+        perfil = "Perfil de TODAS las columnas:\n" + _perfil_columnas(vista)
+        resumen_dashboard = _resumen_dashboard(vista, mapeo, moneda)
+        partes_adicionales = []
+
+        numericas = vista.select_dtypes(include="number")
+        if not numericas.empty:
+            desc = numericas.describe().round(3).to_string(max_rows=25, max_cols=18)
+            partes_adicionales.append("Estadística descriptiva de columnas numéricas:\n" + desc[:9000])
+
+        alertas = []
+        stock_col, min_col, max_col = mapeo.get("stock"), mapeo.get("minimo"), mapeo.get("maximo")
+        if stock_col in vista.columns:
+            stock = pd.to_numeric(vista[stock_col], errors="coerce")
+            rotura = int((stock <= 0).sum())
+            if rotura:
+                alertas.append(f"Rotura: {rotura} registros con stock <= 0.")
+            if min_col in vista.columns:
+                minimo = pd.to_numeric(vista[min_col], errors="coerce")
+                bajo = int(((stock > 0) & (stock < minimo)).sum())
+                if bajo:
+                    alertas.append(f"Bajo mínimo: {bajo} registros con stock positivo inferior al mínimo.")
+            if max_col in vista.columns:
+                maximo = pd.to_numeric(vista[max_col], errors="coerce")
+                sobre = int((stock > maximo).sum())
+                if sobre:
+                    alertas.append(f"Sobrestock: {sobre} registros por encima del máximo.")
+        if alertas:
+            partes_adicionales.append("Alertas calculadas por reglas:\n- " + "\n- ".join(alertas))
+        else:
+            partes_adicionales.append("Alertas calculadas: no se identificaron alertas con las columnas disponibles.")
+
+        muestra = vista.head(100)
+        if not muestra.empty:
+            buffer = StringIO()
+            muestra.to_csv(buffer, index=False)
+            partes_adicionales.append(
+                f"Registros de referencia (muestra de {len(muestra)} filas, CSV):\n"
+                + buffer.getvalue()[:16000]
+            )
+            if len(vista) > len(muestra):
+                partes_adicionales.append(
+                    "Nota: la muestra no contiene todas las filas. Para cifras sobre el conjunto completo "
+                    "usa la herramienta analizar_datos en lugar de generalizar desde la muestra."
+                )
+        st.session_state["_arex_contexto_datos_cache"] = {
+            "fuente": df, "clave": clave_datos,
+            "filas": filas_visibles, "perfil": perfil,
+            "resumen": resumen_dashboard, "adicionales": partes_adicionales,
+        }
 
     categoria_dashboard = st.session_state.get("arex_categoria_dashboard")
     partes = [
@@ -238,55 +312,14 @@ def construir_contexto(df: pd.DataFrame | None, mapeo: dict, seccion: str,
         f"Categoría activa del Dashboard: {categoria_dashboard or 'No especificada'}",
         f"Empresa/proyecto: {empresa or 'No especificado'}",
         f"Moneda configurada: {moneda}",
-        f"Filas visibles para el análisis: {len(vista):,} de {len(df):,}",
+        f"Filas visibles para el análisis: {filas_visibles:,} de {len(df):,}",
         f"Mapeo de campos (rol -> columna): {mapeo}",
         f"Filtros activos: {'; '.join(filtros_aplicados) if filtros_aplicados else 'Ninguno'}",
-        "Perfil de TODAS las columnas:\n" + _perfil_columnas(vista),
     ]
-    partes += _resumen_dashboard(vista, mapeo, moneda)
+    partes.append(perfil)
+    partes += resumen_dashboard
     partes += _resumen_aplicacion()
-
-    # Estadística descriptiva de las columnas numéricas.
-    numericas = vista.select_dtypes(include="number")
-    if not numericas.empty:
-        desc = numericas.describe().round(3).to_string(max_rows=25, max_cols=18)
-        partes.append("Estadística descriptiva de columnas numéricas:\n" + desc[:9000])
-
-    # Alertas determinísticas basadas únicamente en campos mapeados.
-    alertas = []
-    stock_col, min_col, max_col = mapeo.get("stock"), mapeo.get("minimo"), mapeo.get("maximo")
-    if stock_col in vista.columns:
-        stock = pd.to_numeric(vista[stock_col], errors="coerce")
-        rotura = int((stock <= 0).sum())
-        if rotura:
-            alertas.append(f"Rotura: {rotura} registros con stock <= 0.")
-        if min_col in vista.columns:
-            minimo = pd.to_numeric(vista[min_col], errors="coerce")
-            bajo = int(((stock > 0) & (stock < minimo)).sum())
-            if bajo:
-                alertas.append(f"Bajo mínimo: {bajo} registros con stock positivo inferior al mínimo.")
-        if max_col in vista.columns:
-            maximo = pd.to_numeric(vista[max_col], errors="coerce")
-            sobre = int((stock > maximo).sum())
-            if sobre:
-                alertas.append(f"Sobrestock: {sobre} registros por encima del máximo.")
-    if alertas:
-        partes.append("Alertas calculadas por reglas:\n- " + "\n- ".join(alertas))
-    else:
-        partes.append("Alertas calculadas: no se identificaron alertas con las columnas disponibles.")
-
-    # Muestra de registros; el conjunto completo está disponible con la herramienta analizar_datos.
-    muestra = vista.head(100)
-    if not muestra.empty:
-        buffer = StringIO()
-        muestra.to_csv(buffer, index=False)
-        partes.append(
-            f"Registros de referencia (muestra de {len(muestra)} filas, CSV):\n"
-            + buffer.getvalue()[:16000]
-        )
-        if len(vista) > len(muestra):
-            partes.append("Nota: la muestra no contiene todas las filas. Para cifras sobre el conjunto completo "
-                          "usa la herramienta analizar_datos en lugar de generalizar desde la muestra.")
+    partes += partes_adicionales
     return "\n\n".join(partes)
 
 

@@ -188,6 +188,36 @@ Dependencias de conexión:
 - MySQL: `pymysql`
 - Oracle: `oracledb` (modo Thin)
 
+### Medición de rendimiento
+
+Desde la carpeta que contiene `app.py` se pueden repetir las mediciones sintéticas:
+
+```powershell
+py tests\benchmark_rendimiento.py --dashboard-only
+py tests\benchmark_rendimiento.py --analysis-only
+```
+
+La medición completa también compara CSV (100.000 y 500.000 filas) y Excel (20.000 y 100.000).
+En Windows/Python 3.14, con datos sintéticos, se midió:
+
+| Operación | Tamaño | Antes | Después | Reducción |
+|---|---:|---:|---:|---:|
+| CSV · lector Python anterior vs. motor C | 100.000 × 26 | 1,714 s | 0,149 s | 11,5× |
+| CSV · lector Python anterior vs. motor C | 500.000 × 26 | 8,596 s | 0,546 s | 15,7× |
+| Excel · `openpyxl` vs. `calamine` | 20.000 × 26 | 5,432 s | 0,923 s | 5,9× |
+| Excel · `openpyxl` vs. `calamine` | 100.000 × 26 | 25,636 s | 3,775 s | 6,8× |
+| Firma de Proyectado · hash completo vs. identidad/estructura | 100.000 × 44 | 0,116034 s | 0,000348 s | 333× |
+| Clasificación ABC · copia completa vs. columnas requeridas | 100.000 × 44 | 0,295313 s | 0,248952 s | 1,19× |
+| Contexto de Arex · sin caché vs. reutilizado | 10.000 × 44 | 0,180921 s | 0,000020 s | 9.046× |
+| Dashboard · rerun idéntico (Resumen) | 500.000 × 26 | 1 llamada a stock por rerun | 0 llamadas; 0,126 s | No recalcula el stock |
+| Dashboard · rerun idéntico (Presentación) | 500.000 × 26 | 1 llamada a stock por rerun | 0 llamadas; 0,116 s | No recalcula el stock |
+| Proyectado · cálculo completo | 100.000 × 44 | No medido antes | 0,508 s | La fórmula no cambió |
+| Forecast · producto / agrupación / validación | 100.000 × 12 meses | No medido antes | 0,005 / 0,012 / 0,051 s | Línea base actual |
+
+RSS del proceso lector aislado antes/después: CSV 100k 128,38/125,02 MiB; CSV 500k 265,73/247,92 MiB; Excel 20k 112,23/103,98 MiB; Excel 100k 147,59/133,42 MiB. El `DataFrame` resultante ocupó respectivamente 22,08; 110,42; 4,95 y 24,75 MiB. En el Dashboard AppTest, el `DataFrame` de 500k ocupó 146,72 MiB y el proceso de prueba 540,77–665,37 MiB; este último incluye Streamlit/AppTest y no es una medición aislada de producción. En el benchmark estadístico, el `DataFrame` de Proyectado ocupó 37,44 MiB y el proceso 269,89 MiB; el de contexto Arex, 3,74 MiB y el proceso 395,81 MiB tras ejecutar las mediciones.
+
+Son tiempos de este equipo y de datos sintéticos; no representan una garantía de latencia en producción. En varias ejecuciones, el primer render de Resumen varió entre 1,58 y 1,99 s y el rerun entre 0,061 y 0,126 s. La caché se invalida al cambiar la referencia de la fuente, mapeos, filtros o ámbito de usuario/empresa. Las fuentes deben publicarse como DataFrames nuevos cuando cambien; no se detecta mutación externa in-place. No se midieron consultas contra PostgreSQL/Supabase reales ni se ejecutó `EXPLAIN ANALYZE` por no disponer de credenciales/conexiones del usuario.
+
 **Seguridad:** utiliza credenciales de base de datos de solo lectura. Las claves no se
 deben incluir en el repositorio ni en archivos compartidos. La conexión activa se conserva
 en memoria durante la sesión de Streamlit.
@@ -276,6 +306,14 @@ y rango temporal de la fuente seleccionada.
 
 El Dashboard se organiza en las categorías Resumen, Ventas, Inventario, Compras, Proveedores y Finanzas. Cada categoría incluye una acción para solicitar a Arex una explicación de los indicadores y gráficos. Se incorporó un análisis de baja rotación basado en las columnas de ventas históricas disponibles (Venta M-n). La detección de picos en tiempo real permanece en En vivo y requiere registros transaccionales fechados para un análisis estadístico fiable.
 
+### Presentación ejecutiva PDF
+
+En **Dashboard → Presentación**, usa **EXPORTAR PRESENTACIÓN PDF** para configurar compañía, proyecto, objetivo y nivel de detalle. El informe captura las visualizaciones y tablas que AREX ya presenta, respeta filtros y empresa activa, y genera una sola solicitud agrupada a Gemini usando la configuración existente de Arex. Si Gemini no está configurado o falla, el documento conserva las métricas y visualizaciones e informa que no hubo interpretación automática.
+
+Los niveles **Ejecutiva**, **Analítica** y **Detallada** controlan cuántos gráficos y filas de tablas se incluyen. El PDF se genera en memoria y se reutiliza en la sesión cuando no cambian datos exportables, filtros, objetivo, profundidad ni empresa. Instala `reportlab` para el PDF y `vl-convert-python` para exportar las figuras Altair como imágenes; ambos paquetes están en `requirements.txt`.
+
+Benchmark reproducible sin Gemini ni acceso a bases de datos: `python tests/benchmark_reporte_ejecutivo.py`. En el entorno de desarrollo, 6 categorías y 12 gráficos generaron un PDF de 0,04 MiB en 3,45 s (preparación 0,016 s, gráficos 2,653 s, PDF 0,780 s); pico medido por `tracemalloc`: 11,02 MiB, con aumento de RSS de 100,21 MiB durante la inicialización de `vl-convert-python`. No existe una medición «antes», porque la generación PDF no estaba implementada.
+
 ## Pestaña Proyectado · motor de sugeridos
 
 La pestaña **Proyectado**, ubicada inmediatamente a la derecha de **En vivo**, permite calcular sugeridos a partir de los datos activos, un Excel/CSV independiente o una tabla de una conexión SQL configurada.
@@ -296,7 +334,7 @@ En **Configuraciones → Parámetros de análisis** se pueden activar la agrupac
 
 ### Fuentes SQL y actualización
 
-La consulta de Proyectado admite límites de 10.000, 50.000, 100.000 o 250.000 filas por ejecución. Si se activa la actualización automática, la fuente se vuelve a consultar cada 60 segundos. Para universos mayores, se recomienda preparar una vista SQL filtrada o agregada para que el cálculo no cargue filas innecesarias en memoria.
+La consulta de Proyectado admite límites de 10.000, 50.000, 100.000 o 250.000 filas por ejecución. Los resultados permanecen como una instantánea en la sesión hasta que el usuario pulsa **Actualizar datos de la base**; no hay sondeo automático. Para universos mayores, se recomienda preparar una vista SQL filtrada o agregada para que el cálculo no cargue filas innecesarias en memoria.
 
 ### Integración multitabla y relaciones encadenadas
 
@@ -305,3 +343,13 @@ En **Tablas relacionadas → Unir tablas → Unión encadenada automática** pue
 La vista previa muestra el resultado y el SQL generado. Al cargarlo, el conjunto pasa por el flujo central `aplicar_dataframe`: queda disponible para Dashboard, Arex y Proyectado (opción «Datos cargados»). En En vivo se añade la fuente «Datos cargados / integración» para analizarlo como fuente de movimientos/ventas, siempre que sus columnas correspondan al mapeo de ese análisis. La funcionalidad se ofrece por cada conexión soportada: PostgreSQL, SQL Server, MySQL y Oracle.
 
 **Alcance técnico:** cada consulta encadenada se ejecuta dentro de una misma conexión/base de datos seleccionada. La unión federada entre motores distintos (por ejemplo, unir directamente una tabla MySQL con otra Oracle en una sola consulta) requiere una capa adicional de federación o staging y no se activa con esta ampliación. Las relaciones múltiples y encadenadas dentro de cada conexión sí quedan soportadas.
+
+
+## Despliegue en Render
+
+1. Crea un servicio **Web Service** conectado al repositorio y define como **Root Directory** la carpeta que contiene `app.py`, `requirements.txt` y `.streamlit/`.
+2. Usa `pip install -r requirements.txt` como **Build Command** y `streamlit run app.py --server.address 0.0.0.0 --server.port $PORT` como **Start Command**.
+3. En las variables secretas del servicio configura `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_REDIRECT_URL` (URL pública de Render) y, si usas Arex con Gemini, `GEMINI_API_KEY`. Nunca incluyas `SUPABASE_SERVICE_ROLE_KEY` en el servicio Streamlit.
+4. Aplica previamente las migraciones de Supabase y permite la URL pública en Redirect URLs. Comprueba el registro, correo, login, recuperación y RLS con cuentas de prueba antes de publicar.
+
+Render puede reiniciar el proceso y su disco es efímero por defecto: los archivos cargados, conexiones y DataFrames de AREX viven en la sesión y deben volver a cargarse tras un reinicio o una nueva sesión. No se probó un despliegue real en Render ni se verificaron proveedores de correo o servicios externos.

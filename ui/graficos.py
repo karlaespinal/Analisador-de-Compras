@@ -13,24 +13,16 @@ COLOR_TENDENCIA = {
     "Alza": "#10B981", "Estable": "#94A3B8", "Baja": "#EF4444",
 }
 COLORES_BASE = ["#4F46E5", "#0EA5E9", "#8B5CF6", "#14B8A6", "#F59E0B", "#EC4899"]
-COLORES_MIDNIGHT = {
-    "#4F46E5": "#3B82F6", "#6366F1": "#3B82F6", "#10B981": "#34D399",
-    "#14B8A6": "#34D399", "#F59E0B": "#FBBF24", "#EF4444": "#F87171",
-}
-
-
-def _es_midnight() -> bool:
-    return st.session_state.get("ui_tema") == "Midnight Pro"
 
 
 def _color_tema(color: str) -> str:
-    return COLORES_MIDNIGHT.get(color.upper(), color) if _es_midnight() else color
+    return color
 
 
 def asignar_colores(categorias, fijos: dict | None = None) -> dict:
     """Color por categoría: usa los fijos si existen y rota la paleta base para el resto."""
     fijos = fijos or {}
-    paleta = ["#3B82F6", "#0EA5E9", "#8B5CF6", "#34D399", "#FBBF24", "#EC4899"] if _es_midnight() else COLORES_BASE
+    paleta = COLORES_BASE
     colores, i = {}, 0
     for cat in dict.fromkeys(str(c) for c in categorias):
         if cat in fijos:
@@ -45,16 +37,15 @@ def _estilo(chart, alto: int, padding: dict | None = None):
     props = {"height": alto}
     if padding:
         props["padding"] = padding
-    oscuro = _es_midnight()
     return (
         chart.properties(**props)
         .configure(background="transparent")
         .configure_view(strokeWidth=0)
-        .configure_axis(labelColor="#CBD5E1" if oscuro else "#64748B",
-                        titleColor="#94A3B8" if oscuro else "#64748B",
-                        gridColor="#263449" if oscuro else "#EEF0F5",
+        .configure_axis(labelColor="#64748B",
+                        titleColor="#64748B",
+                        gridColor="#EEF0F5",
                         domain=False, tickSize=0, labelFontSize=12)
-        .configure_legend(labelColor="#CBD5E1" if oscuro else "#475569",
+        .configure_legend(labelColor="#475569",
                           orient="bottom", symbolType="circle", labelFontSize=12)
     )
 

@@ -23,7 +23,7 @@ from core.integracion_datos import (
     listar_hojas_archivo,
     mascara_claves_duplicadas,
 )
-from ui.estilos import mostrar_df, tarjeta, titulo_seccion
+from ui.estilos import mostrar_df, rerun_fragmento, tarjeta, titulo_seccion
 
 _MAX_HISTORIAL = 100
 
@@ -107,9 +107,9 @@ def _preparar_proyectado(resultado: dict) -> None:
     st.session_state["proy_origen"] = "Excel / CSV independiente"
     for clave in (
         "proy_mapeo", "proy_mapeo_firma", "proy_datos_fuente", "proy_archivo_metricas",
-        "proy_resultado", "proy_resultado_base", "proy_resultado_firma",
+        "proy_resultado", "proy_resultado_base", "proy_resultado_firma", "proy_resultado_firma_df",
         "proy_resultado_mapeo", "proy_resultado_fuente", "proy_arex_resultado",
-        "proy_arex_base_resultado", "proy_arex_fuente", "proy_arex_mapeo",
+        "proy_arex_base_resultado", "proy_arex_fuente", "proy_arex_mapeo", "proy_arex_base_firma",
     ):
         st.session_state.pop(clave, None)
     st.session_state["_ir_a_proyectado"] = True
@@ -124,6 +124,7 @@ def _boton_ver_proyectado(contenedor, resultado: dict) -> None:
     ):
         try:
             _preparar_proyectado(resultado)
+            # Activa otra pestaña principal y publica el resultado para Dashboard y Proyectado.
             st.rerun()
         except Exception as exc:
             st.error(f"No se pudieron enviar los datos a Proyectado: {exc}")
@@ -315,7 +316,7 @@ def _mostrar_archivos(fuentes: list[dict]) -> bool:
             st.session_state["integracion_cache_diagnosticos"].clear()
             st.session_state["integracion_cache_duplicados"].clear()
             _limpiar_resultado()
-            st.rerun()
+            rerun_fragmento()
             return False
     return all(isinstance(fuente.get("df"), pd.DataFrame) for fuente in fuentes)
 
@@ -695,12 +696,12 @@ def _vista_previa(resultado: dict) -> None:
         if c_confirmar.button("Confirmar resultado", type="primary", key="integracion_confirmar_resultado"):
             st.session_state["integracion_confirmada"] = True
             _actualizar_estado_historial(resultado["id_historial"], "Confirmada para exportación")
-            st.rerun()
+            rerun_fragmento()
         _boton_ver_proyectado(c_proyectado, resultado)
         if c_cancelar.button("Cancelar integración", key="integracion_cancelar_resultado"):
             _actualizar_estado_historial(resultado["id_historial"], "Cancelada")
             _limpiar_resultado()
-            st.rerun()
+            rerun_fragmento()
         st.info("Revisa la vista previa y confirma antes de habilitar la exportación.")
         return
 
@@ -793,7 +794,7 @@ def render() -> None:
             else:
                 _guardar_plantilla(nombre_plantilla.strip(), principal, secundarias, metodo, normalizar)
                 st.success("Plantilla guardada en las preferencias de la empresa.")
-                st.rerun()
+                rerun_fragmento()
 
         for error in errores:
             st.error(error)
@@ -833,7 +834,7 @@ def render() -> None:
                     "df": df_resultado, "firma": firma,
                 }
                 st.session_state["integracion_confirmada"] = False
-                st.rerun()
+                rerun_fragmento()
             except Exception as exc:
                 progreso.empty()
                 st.error(f"No se completó la integración: {exc}")

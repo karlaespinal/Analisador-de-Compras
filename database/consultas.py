@@ -1,12 +1,20 @@
 """Exploración de metadatos y consultas de solo lectura."""
 from __future__ import annotations
 
+from threading import RLock
+from time import monotonic
+from weakref import WeakKeyDictionary
+
 import pandas as pd
 from sqlalchemy import MetaData, Table, cast, func, inspect, select, String, text, or_
 from sqlalchemy.engine import Engine
 
 MAX_FILAS_SQL = 5000
 MAX_FILAS_ANALISIS = 250_000
+TTL_REFLEXION_SEGUNDOS = 30
+
+_TABLAS_REFLEJADAS: WeakKeyDictionary = WeakKeyDictionary()
+_BLOQUEO_REFLEXION = RLock()
 
 
 
@@ -56,8 +64,32 @@ def obtener_columnas(engine: Engine, tabla: str, esquema: str | None = None) -> 
 
 
 def _tabla_reflejada(engine: Engine, tabla: str, esquema: str | None):
+    clave = (esquema, tabla)
+    ahora = monotonic()
+    with _BLOQUEO_REFLEXION:
+        entradas = _TABLAS_REFLEJADAS.get(engine, {})
+        entrada = entradas.get(clave)
+        if entrada and ahora - entrada[0] < TTL_REFLEXION_SEGUNDOS:
+            return entrada[1]
+
     metadata = MetaData()
-    return Table(tabla, metadata, schema=esquema, autoload_with=engine)
+    reflejada = Table(tabla, metadata, schema=esquema, autoload_with=engine)
+    with _BLOQUEO_REFLEXION:
+        entradas = _TABLAS_REFLEJADAS.setdefault(engine, {})
+        vigente = entradas.get(clave)
+        if vigente and monotonic() - vigente[0] < TTL_REFLEXION_SEGUNDOS:
+            return vigente[1]
+        entradas[clave] = (monotonic(), reflejada)
+    return reflejada
+
+
+def limpiar_cache_reflexion(engine: Engine | None = None) -> None:
+    """Invalida la caché local de metadatos reflejados, no modifica el esquema SQL."""
+    with _BLOQUEO_REFLEXION:
+        if engine is None:
+            _TABLAS_REFLEJADAS.clear()
+        else:
+            _TABLAS_REFLEJADAS.pop(engine, None)
 
 
 def contar_registros(engine: Engine, tabla: str, esquema: str | None = None,

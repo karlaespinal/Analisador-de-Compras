@@ -6,17 +6,26 @@ import streamlit as st
 from core.carga import ROLES
 from core.arex import MODELO_DEFAULT, fuente_api_key, obtener_api_key, probar_api_key
 from core.estado import SIN_ASIGNAR, redetectar_mapeo, guardar_estado_persistente
-from ui.estilos import TEMAS, espacio, tarjeta, titulo_seccion
+from ui.estilos import espacio, tarjeta, titulo_seccion
+
+
+def _guardar_y_actualizar_global() -> None:
+    guardar_estado_persistente()
+    # El mapeo y la moneda se usan en Dashboard y Proyectado, fuera de este fragment.
+    st.rerun()
+
+
+def _redetectar_mapeo_y_actualizar_global() -> None:
+    redetectar_mapeo()
+    _guardar_y_actualizar_global()
 
 
 def _generales() -> None:
     with st.expander("General", expanded=True):
         with tarjeta("cfg_general"):
             st.caption("Se muestra en el encabezado y en los indicadores")
-            st.text_input("Empresa / proyecto", key="cfg_empresa", placeholder="Ej. Compras Planta Norte", on_change=guardar_estado_persistente)
-            st.selectbox("Moneda", ["US$", "RD$", "€", "MX$", "$"], key="cfg_moneda", on_change=guardar_estado_persistente)
-            st.selectbox("Tema visual", TEMAS, key="ui_tema", on_change=guardar_estado_persistente,
-                         help="Elige el aspecto de la aplicación. La opción actual conserva el diseño existente.")
+            st.text_input("Empresa / proyecto", key="cfg_empresa", placeholder="Ej. Compras Planta Norte", on_change=_guardar_y_actualizar_global)
+            st.selectbox("Moneda", ["US$", "RD$", "€", "MX$", "$"], key="cfg_moneda", on_change=_guardar_y_actualizar_global)
 
 
 def _mapeo() -> None:
@@ -27,7 +36,7 @@ def _mapeo() -> None:
             with h1:
                 st.caption("Indica qué columna de tu archivo cumple cada función en el análisis")
             with h2:
-                st.button("Re-detectar automáticamente", on_click=redetectar_mapeo, key="btn_redetectar",
+                st.button("Re-detectar automáticamente", on_click=_redetectar_mapeo_y_actualizar_global, key="btn_redetectar",
                           disabled=df is None)
 
             if df is None:
@@ -38,7 +47,7 @@ def _mapeo() -> None:
             roles = sorted(ROLES.items(), key=lambda item: item[1][0].casefold())
             for i in range(0, len(roles), 3):
                 for col_ui, (rol, (etiqueta, _)) in zip(st.columns(3, gap="medium"), roles[i:i + 3]):
-                    col_ui.selectbox(etiqueta, opciones, key=f"map_{rol}", disabled=df is None, on_change=guardar_estado_persistente)
+                    col_ui.selectbox(etiqueta, opciones, key=f"map_{rol}", disabled=df is None, on_change=_guardar_y_actualizar_global)
 
             if df is not None:
                 asignadas = sum(1 for rol in ROLES if st.session_state.get(f"map_{rol}", SIN_ASIGNAR) != SIN_ASIGNAR)
@@ -51,9 +60,9 @@ def _mapeo() -> None:
                 titulo_seccion("Ventas mensuales", "M.12 es el mes más antiguo del histórico y M.1 el mes actual.")
                 c_ultimo, c_actual = st.columns(2)
                 c_ultimo.selectbox("Último mes de ventas (M.12)", columnas, key="map_ventas_ultimo",
-                                   on_change=guardar_estado_persistente)
+                                   on_change=_guardar_y_actualizar_global)
                 c_actual.selectbox("Mes de venta actual (M.1)", columnas, key="map_ventas_actual",
-                                   on_change=guardar_estado_persistente)
+                                   on_change=_guardar_y_actualizar_global)
                 ultimo = st.session_state.get("map_ventas_ultimo")
                 actual = st.session_state.get("map_ventas_actual")
                 resueltas = resolver_columnas_venta(
@@ -94,10 +103,13 @@ def _configuracion_arex() -> None:
                         resultado = probar_api_key(candidata)
                         st.session_state["gemini_api_key_session"] = candidata
                         st.toast(resultado, icon="✅")
+                        # Arex se renderiza fuera de este fragment de configuración.
+                        st.rerun()
                     except Exception as exc:
                         st.toast(str(exc), icon="⚠️")
             if c2.button("Limpiar clave de esta sesión", key="btn_gemini_clear", use_container_width=True):
                 st.session_state.pop("gemini_api_key_session", None)
+                # El chatbot flotante de Arex debe observar que se eliminó la clave.
                 st.rerun()
             st.caption("En Streamlit Cloud configura GEMINI_API_KEY en App settings → Secrets. No publiques la clave en GitHub ni dentro del código.")
 
@@ -139,6 +151,8 @@ def _conexion_bd() -> None:
                             infos[motor] = {"motor": motor, "host": host, "base": base, "usuario": usuario}
                             guardar_estado_persistente()
                             st.toast(mensaje, icon="✅")
+                            # El motor nuevo se comparte con Datos lineal, Proyectado y Tablas relacionadas.
+                            st.rerun()
                         except Exception as exc:
                             st.toast(f"No se pudo conectar: {str(exc)[:500]}", icon="⚠️")
                     engine = st.session_state.get("bd_engines", {}).get(motor)
@@ -148,6 +162,7 @@ def _conexion_bd() -> None:
                         if st.button(f"Desconectar {motor}", key=f"disconnect_{prefijo}"):
                             engine.dispose()
                             st.session_state["bd_engines"].pop(motor, None)
+                            # Los otros fragments usan este motor y deben actualizar su conexión.
                             st.rerun()
                     st.caption("Los parámetros no sensibles se guardan por usuario y empresa en Supabase; la contraseña SQL no se persiste y debe introducirse al conectar. En producción utiliza usuarios SQL de solo lectura.")
 

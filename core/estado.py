@@ -12,6 +12,7 @@ from pathlib import Path
 
 import streamlit as st
 
+from auth import metricas
 from core.carga import ROLES, detectar_mapeo, leer_archivo, listar_hojas
 from core.demo import generar_demo
 from core.parametros import (
@@ -35,9 +36,13 @@ def _restaurar_estado() -> dict:
     empresa_id = st.session_state.get("_auth_empresa_id")
     if cliente is not None and usuario_id and empresa_id:
         try:
-            respuesta = cliente.table("preferencias_usuario").select("preferencias").eq(
+            consulta = cliente.table("preferencias_usuario").select("preferencias").eq(
                 "usuario_id", usuario_id
-            ).eq("empresa_id", empresa_id).limit(1).execute()
+            ).eq("empresa_id", empresa_id).limit(1)
+            respuesta = metricas.medir_operacion(
+                "supabase.leer_preferencias", consulta.execute,
+                llamada_supabase=True, remota=True,
+            )
             filas = respuesta.data or []
             preferencias = filas[0].get("preferencias", {}) if filas else {}
             return preferencias if isinstance(preferencias, dict) else {}
@@ -80,7 +85,7 @@ def _construir_preferencias() -> dict:
         "bd_oracle_nombre", "bd_oracle_usuario", "bd_oracle_extra", "cfg_empresa",
         "cfg_moneda", "cfg_leadtime", "cfg_seg", "cfg_servicio", "cfg_hist",
         "cfg_agrupar_codigos", "cfg_consolidar_equivalentes", "cfg_efectividad", "cfg_efectividad_min", "cfg_pendiente",
-        "cfg_abc", "cfg_abc_base", "cfg_abc_origen", "cfg_transito_stock", "ui_tema",
+        "cfg_abc", "cfg_abc_base", "cfg_abc_origen", "cfg_transito_stock",
         "integracion_plantillas", "integracion_historial",
     )
     datos = {clave: st.session_state.get(clave) for clave in claves}
@@ -100,11 +105,15 @@ def _persistir_preferencias(serializado: str) -> None:
     usuario_id = st.session_state.get("_auth_usuario_id")
     empresa_id = st.session_state.get("_auth_empresa_id")
     if cliente is not None and usuario_id and empresa_id:
-        cliente.table("preferencias_usuario").upsert({
+        consulta = cliente.table("preferencias_usuario").upsert({
             "usuario_id": usuario_id,
             "empresa_id": empresa_id,
             "preferencias": json.loads(serializado),
-        }, on_conflict="usuario_id,empresa_id").execute()
+        }, on_conflict="usuario_id,empresa_id")
+        metricas.medir_operacion(
+            "supabase.guardar_preferencias", consulta.execute,
+            llamada_supabase=True, remota=True,
+        )
         return
 
     ARCHIVO_PERSISTENCIA.parent.mkdir(parents=True, exist_ok=True)
@@ -113,7 +122,7 @@ def _persistir_preferencias(serializado: str) -> None:
     temporal.replace(ARCHIVO_PERSISTENCIA)
 
 
-def guardar_estado_persistente() -> None:
+def guardar_estado_persistente(inmediato: bool = False) -> None:
     """Persiste preferencias pequeñas; los datos tabulares permanecen en la sesión."""
     try:
         datos = _construir_preferencias()
@@ -129,6 +138,8 @@ def guardar_estado_persistente() -> None:
         ahora = time.monotonic()
         ultimo_guardado = st.session_state.get("_prefs_ultimo_guardado_en")
         if (
+            not inmediato
+            and
             isinstance(ultimo_guardado, (int, float))
             and ahora - ultimo_guardado < INTERVALO_GUARDADO_PREFERENCIAS_SEGUNDOS
         ):
@@ -146,19 +157,16 @@ def guardar_estado_persistente() -> None:
 
 
 def iniciar_estado() -> None:
-    if st.session_state.get("_prefs_pendientes"):
-        ultimo_guardado = st.session_state.get("_prefs_ultimo_guardado_en")
-        ahora = time.monotonic()
-        if (
-            not isinstance(ultimo_guardado, (int, float))
-            or ahora - ultimo_guardado >= INTERVALO_GUARDADO_PREFERENCIAS_SEGUNDOS
-        ):
-            guardar_estado_persistente()
     if st.session_state.get("_estado_inicializado"):
         restaurado = {}
     else:
         restaurado = _restaurar_estado()
         st.session_state["_estado_inicializado"] = True
+    # Descarta preferencias antiguas del selector de tema; el diseño claro es ahora fijo.
+    restaurado.pop("ui_tema", None)
+    st.session_state.pop("ui_tema", None)
+    st.session_state.pop("ui_tema_widget", None)
+    st.session_state.pop("_ui_tema_guardado", None)
     # Cambios de configuración/mapeo pedidos por Arex en el ciclo anterior: se aplican antes de dibujar widgets.
     pendientes = st.session_state.pop("arex_pendientes", None)
     if pendientes:
@@ -173,7 +181,6 @@ def iniciar_estado() -> None:
         "origen": None,        # "archivo" | "demo" | "sql" | None
         "error_carga": None,
         "uploader_n": 0,       # cambia para reiniciar el cargador de archivos
-        "ui_tema": "Claro (actual)",
         "integracion_plantillas": [],
         "integracion_historial": [],
     }.items():
@@ -208,8 +215,14 @@ def iniciar_estado() -> None:
     st.session_state["cfg_abc"] = normalizar_booleano(
         st.session_state.get("cfg_abc"), predeterminado=True
     )
-    if st.session_state.get("ui_tema") not in ("Claro (actual)", "Midnight Pro"):
-        st.session_state["ui_tema"] = "Claro (actual)"
+    if st.session_state.get("_prefs_pendientes"):
+        ultimo_guardado = st.session_state.get("_prefs_ultimo_guardado_en")
+        ahora = time.monotonic()
+        if (
+            not isinstance(ultimo_guardado, (int, float))
+            or ahora - ultimo_guardado >= INTERVALO_GUARDADO_PREFERENCIAS_SEGUNDOS
+        ):
+            guardar_estado_persistente()
     leadtime = st.session_state.get("cfg_leadtime")
     if leadtime is None:
         leadtime = st.session_state.get("cfg_lt_local")

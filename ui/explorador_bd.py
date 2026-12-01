@@ -23,7 +23,7 @@ from ui.lectura_cache import (
     listar_tablas_cacheadas,
     obtener_columnas_cacheadas,
 )
-from ui.estilos import pestañas_con_carga_diferida
+from ui.estilos import pestañas_con_carga_diferida, rerun_fragmento
 from ui.tablas_relacionadas import panel_explorador
 
 
@@ -122,6 +122,7 @@ def _explorar(engine, motor: str | None = None) -> None:
             metricas_fuente["fuente"] = f"{tabla} · página {pagina}"
             st.session_state["ultima_lectura_metricas"] = metricas_fuente
             st.toast("Datos incorporados al núcleo analítico. Ya están disponibles en Dashboard y Arex.", icon="✅")
+            # La fuente activa actualiza Dashboard, Proyectado, alertas y Arex en otros fragments.
             st.rerun()
         if st.button("Guardar esta página para Selección Manual del Dashboard", key=f"bd_register_page_{sufijo}",
                       disabled=df.empty):
@@ -139,6 +140,8 @@ def _explorar(engine, motor: str | None = None) -> None:
             metricas_fuente["fuente"] = nombre_fuente
             st.session_state[f"bd_metricas_{sufijo}"] = metricas_fuente
             st.toast(f"«{nombre_fuente}» guardada para las categorías del Dashboard.", icon="✅")
+            # La lista de fuentes se muestra en el fragment independiente de Dashboard.
+            st.rerun()
         if total_filtrado <= MAX_FILAS_ANALISIS:
             if st.button("Cargar todos los registros filtrados al análisis", key=f"bd_load_table_all_{sufijo}"):
                 completo_analisis, metricas_completo = _consultar_tabla_medida(
@@ -159,6 +162,7 @@ def _explorar(engine, motor: str | None = None) -> None:
                 metricas_completo["fuente"] = f"{tabla} · extracción completa"
                 st.session_state["ultima_lectura_metricas"] = metricas_completo
                 st.toast("Tabla incorporada al núcleo analítico.", icon="✅")
+                # La extracción cambia la fuente común usada por las otras pestañas.
                 st.rerun()
             if st.button("Guardar todos los registros para Selección Manual del Dashboard",
                           key=f"bd_register_table_all_{sufijo}", disabled=total_filtrado == 0):
@@ -182,6 +186,8 @@ def _explorar(engine, motor: str | None = None) -> None:
                 metricas_completo["fuente"] = nombre_fuente
                 st.session_state[f"bd_metricas_{sufijo}"] = metricas_completo
                 st.toast(f"«{nombre_fuente}» ({len(completo_dashboard):,} filas) está disponible en el Dashboard.", icon="✅")
+                # El Dashboard es otro fragment y debe ver la fuente recién registrada.
+                st.rerun()
         else:
             st.info(f"La tabla supera {MAX_FILAS_ANALISIS:,} registros coincidentes. Para proteger la memoria, carga páginas o reduce los filtros.")
         _descargar(df, f"{tabla}_pagina_{pagina}", sufijo)
@@ -252,7 +258,7 @@ def _consulta_sql(engine, motor: str | None = None) -> None:
         guardadas[nombre.strip()] = sql
         st.session_state[clave_guardadas] = guardadas
         st.toast("Consulta guardada para esta conexión durante la sesión.", icon="✅")
-        st.rerun()
+        rerun_fragmento()
     if ejecutar:
         try:
             with st.spinner("Ejecutando consulta..."):
@@ -288,6 +294,7 @@ def _consulta_sql(engine, motor: str | None = None) -> None:
             especificacion = fuente_consulta_sql(motor or engine.dialect.name, sql, MAX_FILAS_SQL)
             aplicar_dataframe(resultado, "Resultado de consulta SQL", f"sql:{motor or engine.dialect.name}", especificacion)
             st.toast("Resultado incorporado al núcleo analítico.", icon="✅")
+            # El resultado ahora es la fuente compartida de Dashboard, Proyectado y Arex.
             st.rerun()
         dc1, dc2 = st.columns(2)
         dc1.download_button(

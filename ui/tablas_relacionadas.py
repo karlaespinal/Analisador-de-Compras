@@ -19,7 +19,7 @@ from core.actualizacion_sql import fuente_consulta_sql
 from core.estado import aplicar_dataframe
 from database import relaciones as R
 from database.consultas import contar_registros
-from ui.estilos import aviso, espacio, estado_vacio, tarjeta, titulo_seccion
+from ui.estilos import aviso, espacio, estado_vacio, rerun_fragmento, tarjeta, titulo_seccion
 
 LIMITE_NAVEGAR = 500
 LIMITE_PREVIA = 200
@@ -137,7 +137,7 @@ def _crear_manual(engine, motor: str, esq: str | None, esq_n: str | None, tablas
                 st.toast("Elige el mismo número de columnas en origen y destino (al menos una).", icon="⚠️")
             elif RE.agregar_manual(motor, R.nueva_relacion(esq_n, t_o, c_o, esq_n, t_d, c_d, "manual", card, nombre)):
                 st.session_state["_rel_msg"] = ("ok", "Relación guardada. Se conserva aunque actualices la página.")
-                st.rerun()
+                rerun_fragmento()
             else:
                 st.toast("Esa relación ya existe.", icon="ℹ️")
 
@@ -177,7 +177,7 @@ def _sugerencias(engine, motor: str, esq: str | None, rels: list[dict]) -> None:
                      disabled=not marcadas, type="primary"):
             nuevas = sum(RE.agregar_manual(motor, r) for r in marcadas)
             st.session_state["_rel_msg"] = ("ok", f"{nuevas} relación(es) guardada(s).")
-            st.rerun()
+            rerun_fragmento()
 
 
 def _todas(rels: list[dict]) -> None:
@@ -372,6 +372,7 @@ def _vista_unir_encadenada(engine, motor, esq_n, tablas, rels, mem) -> None:
                         sql = R.sql_union_encadenada(engine, base, destinos, rels, R.MAX_FILAS_UNION, mem)
                         especificacion = fuente_consulta_sql(motor, sql, R.MAX_FILAS_UNION)
                         _cargar_al_analisis(df, nombre.strip() or f"Integración · {base_tab}", motor, especificacion)
+                        # Publica un conjunto común que también consumen Dashboard, alertas y Arex.
                         st.rerun()
                     except Exception as exc:
                         st.toast(f"No se pudo cargar la integración: {str(exc)[:600]}", icon="⚠️")
@@ -492,6 +493,7 @@ def _vista_unir(engine, motor, esq, esq_n, tablas, rels) -> None:
                 sql = R.sql_union(engine, base, uniones, R.MAX_FILAS_UNION, mem)
                 especificacion = fuente_consulta_sql(motor, sql, R.MAX_FILAS_UNION)
                 _cargar_al_analisis(completo, nombre.strip() or f"Unión · {base_tab}", motor, especificacion)
+                # La unión se convierte en fuente compartida para las otras pestañas.
                 st.rerun()
 
 
@@ -517,6 +519,7 @@ def _vista_mapa(engine, motor, esq, esq_n, tablas, rels) -> None:
 
 
 # ----------------------------------------------------------------------------- punto de entrada
+@st.fragment
 def render() -> None:
     mensaje = st.session_state.pop("_rel_msg", None)
     if mensaje:

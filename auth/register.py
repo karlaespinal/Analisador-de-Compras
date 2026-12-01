@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import streamlit as st
 
+from auth import metricas
 from config.settings import obtener_configuracion_supabase
 
 
@@ -52,7 +53,11 @@ def registrar_usuario(cliente) -> None:
     if configuracion and configuracion.redirect_url:
         opciones["email_redirect_to"] = configuracion.redirect_url
     try:
-        respuesta = cliente.auth.sign_up({"email": correo, "password": contrasena, "options": opciones})
+        respuesta = metricas.medir_operacion(
+            "supabase.sign_up",
+            lambda: cliente.auth.sign_up({"email": correo, "password": contrasena, "options": opciones}),
+            llamada_supabase=True, remota=True,
+        )
         usuario = getattr(respuesta, "user", None)
         if usuario is None:
             st.success("Si el registro fue aceptado, revisa tu correo para confirmar la cuenta.")

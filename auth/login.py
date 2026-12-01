@@ -3,11 +3,14 @@ from __future__ import annotations
 
 import base64
 import html
+import time
+from functools import lru_cache
 from pathlib import Path
 
 import streamlit as st
 
 from auth import password_reset, register
+from auth import metricas
 
 
 _CSS_LOGIN = """
@@ -166,6 +169,19 @@ _RUTAS_IMAGEN_LOGIN = (
     Path.home() / "Downloads" / _NOMBRE_IMAGEN_LOGIN,
 )
 
+_CSS_LOGIN_SIN_FONDO = _CSS_LOGIN.replace("__AREX_LOGIN_BACKGROUND__", "none")
+
+
+@lru_cache(maxsize=1)
+def _css_login_cacheado(ruta: str, modificado_ns: int, tamano: int) -> str:
+    """Lee y codifica el fondo una vez por versión del archivo."""
+    try:
+        contenido = base64.b64encode(Path(ruta).read_bytes()).decode("ascii")
+        imagen_fondo = f'url("data:image/jpeg;base64,{contenido}")'
+    except OSError:
+        return _CSS_LOGIN_SIN_FONDO
+    return _CSS_LOGIN.replace("__AREX_LOGIN_BACKGROUND__", imagen_fondo)
+
 _CSS_ANIMACION_ACCESO = """
 <style>
 .arex-auth-loading {
@@ -301,18 +317,15 @@ _CSS_ANIMACION_ACCESO = """
 
 
 def _aplicar_estilos_login() -> None:
-    ruta_imagen = next((ruta for ruta in _RUTAS_IMAGEN_LOGIN if ruta.is_file()), None)
-    imagen_fondo = "none"
-    if ruta_imagen:
+    for ruta in _RUTAS_IMAGEN_LOGIN:
         try:
-            contenido = base64.b64encode(ruta_imagen.read_bytes()).decode("ascii")
-            imagen_fondo = f'url("data:image/jpeg;base64,{contenido}")'
+            stat = ruta.stat()
         except OSError:
-            pass
-    st.markdown(
-        _CSS_LOGIN.replace("__AREX_LOGIN_BACKGROUND__", imagen_fondo),
-        unsafe_allow_html=True,
-    )
+            continue
+        css = _css_login_cacheado(str(ruta), stat.st_mtime_ns, stat.st_size)
+        st.markdown(css, unsafe_allow_html=True)
+        return
+    st.markdown(_CSS_LOGIN_SIN_FONDO, unsafe_allow_html=True)
 
 
 def _mostrar_marca() -> None:
@@ -344,6 +357,11 @@ def mostrar_animacion_acceso(mensaje: str, contenedor=None, salida: bool = False
 
 
 def render(cliente) -> None:
+    metricas.medir_operacion("render_vista_autenticacion", lambda: _render(cliente))
+
+
+def _render(cliente) -> None:
+    inicio_pantalla = time.perf_counter()
     _aplicar_estilos_login()
     with st.container(key="arex_auth_layout"):
         with st.container(key="arex_auth_card"):
@@ -369,23 +387,38 @@ def render(cliente) -> None:
                         "Contraseña", type="password", max_chars=128, key="auth_login_password"
                     )
                     enviar = st.form_submit_button(
-                        "Iniciar sesión", type="primary", width="stretch", key="auth_login_submit"
+                        "Iniciar sesión", type="primary", width="stretch", key="auth_login_submit",
+                        disabled=bool(st.session_state.get("_auth_login_en_progreso")),
                     )
+                metricas.registrar_duracion("pantalla_login", time.perf_counter() - inicio_pantalla)
                 if enviar:
                     if not correo.strip() or not contrasena:
                         st.error("Escribe tu correo y contraseña.")
                         return
+                    metricas.marcar_inicio_login()
+                    st.session_state["_auth_login_en_progreso"] = True
                     carga = st.empty()
                     mostrar_animacion_acceso("Verificando credenciales...", carga)
                     try:
-                        respuesta = cliente.auth.sign_in_with_password(
-                            {"email": correo.strip().lower(), "password": contrasena}
+                        respuesta = metricas.medir_operacion(
+                            "supabase.sign_in",
+                            lambda: cliente.auth.sign_in_with_password(
+                                {"email": correo.strip().lower(), "password": contrasena}
+                            ),
+                            llamada_supabase=True,
+                            remota=True,
                         )
                         usuario = getattr(respuesta, "user", None)
                         if usuario is None or not (
                             getattr(usuario, "email_confirmed_at", None) or getattr(usuario, "confirmed_at", None)
                         ):
-                            cliente.auth.sign_out()
+                            metricas.medir_operacion(
+                                "supabase.sign_out", cliente.auth.sign_out,
+                                llamada_supabase=True, remota=True,
+                            )
+                            metricas.registrar_error("correo_no_confirmado")
+                            metricas.cancelar_inicio_login()
+                            st.session_state.pop("_auth_login_en_progreso", None)
                             carga.empty()
                             st.error("Confirma tu correo antes de iniciar sesión.")
                             return
@@ -394,6 +427,7 @@ def render(cliente) -> None:
                         st.session_state["_auth_login_en_progreso"] = True
                         st.rerun()
                     except Exception:
+                        metricas.cancelar_inicio_login()
                         st.session_state.pop("_auth_login_en_progreso", None)
                         carga.empty()
                         st.error("No se pudo iniciar sesión. Revisa tus credenciales y confirma tu correo.")
@@ -401,8 +435,18 @@ def render(cliente) -> None:
 
 def render_actualizar_contrasena(cliente) -> None:
     """Muestra el formulario OTP de nueva contraseña con el mismo diseño de acceso."""
+    metricas.medir_operacion(
+        "render_vista_actualizar_contrasena", lambda: _render_actualizar_contrasena(cliente),
+    )
+
+
+def _render_actualizar_contrasena(cliente) -> None:
+    inicio_pantalla = time.perf_counter()
     _aplicar_estilos_login()
     with st.container(key="arex_auth_layout"):
         with st.container(key="arex_auth_card"):
             _mostrar_marca()
+            metricas.registrar_duracion(
+                "pantalla_actualizar_contrasena", time.perf_counter() - inicio_pantalla,
+            )
             password_reset.actualizar_contrasena(cliente)

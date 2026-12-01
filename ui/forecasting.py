@@ -72,11 +72,10 @@ def _mostrar_grafico(periodos: list[str], reales: list[float], proyectados: list
         st.warning("Para visualizar Forecasting instala la dependencia `plotly` del archivo requirements.txt.")
         return
 
-    oscuro = st.session_state.get("ui_tema") == "Midnight Pro"
-    color_texto = "#CBD5E1" if oscuro else "#475569"
-    color_grilla = "#263449" if oscuro else "#E2E8F0"
-    color_real = "#3B82F6" if oscuro else "#4F46E5"
-    color_forecast = "#FBBF24" if oscuro else "#F59E0B"
+    color_texto = "#475569"
+    color_grilla = "#E2E8F0"
+    color_real = "#4F46E5"
+    color_forecast = "#F59E0B"
     figura = go.Figure()
     figura.add_trace(go.Scatter(
         x=periodos[:len(reales)], y=reales, name="Ventas reales",

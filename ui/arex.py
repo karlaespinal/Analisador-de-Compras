@@ -43,10 +43,14 @@ CSS = """
     height: 56px; padding: 0 24px 0 18px; border: 0 !important; border-radius: 999px;
     background: linear-gradient(135deg, #4F46E5 0%, #6366F1 50%, #0EA5E9 120%) !important;
     box-shadow: 0 12px 28px -8px rgba(79, 70, 229, .65), 0 2px 6px rgba(15, 23, 42, .12);
-    transition: transform .25s ease, box-shadow .25s ease;
+    transition: transform .16s ease, box-shadow .16s ease;
     position: relative; overflow: visible;
 }
-.st-key-arex_fab button:hover { transform: translateY(-3px) scale(1.03); box-shadow: 0 18px 34px -8px rgba(79, 70, 229, .75); }
+.stApp .st-key-arex_fab [data-testid^="stBaseButton-"]:hover {
+    background: linear-gradient(135deg, #4338CA 0%, #4F46E5 48%, #0284C7 120%) !important;
+    transform: translateY(-3px) scale(1.05);
+    box-shadow: 0 18px 34px -8px rgba(37, 99, 235, .78);
+}
 .st-key-arex_fab button:active { transform: scale(.97); }
 .st-key-arex_fab button, .st-key-arex_fab button * { color: #fff !important; }
 .st-key-arex_fab button p { font-size: 1rem; font-weight: 700; letter-spacing: .01em; margin: 0; }
@@ -104,7 +108,8 @@ CSS = """
     background: #fff; border: 1px solid #E3E6F0; border-radius: 22px; overflow: hidden;
     box-shadow: 0 30px 70px -18px rgba(30, 27, 75, .45), 0 4px 16px rgba(15, 23, 42, .08);
     padding: 0 !important; gap: 0 !important; overflow: hidden;
-    transform-origin: bottom right; animation: arexAbrir .38s cubic-bezier(.2, .9, .3, 1.15) both;
+    transform-origin: bottom right; will-change: transform, opacity;
+    animation: arexAbrir .2s cubic-bezier(.2, .8, .2, 1) both;
 }
 @keyframes arexAbrir {
     from { opacity: 0; transform: translateY(18px) scale(.9); }
@@ -189,6 +194,13 @@ CSS = """
 
 .st-key-arex_foot { padding: 8px 14px 4px; gap: .3rem; background: #fff; border-top: 1px solid #EEF0F5; }
 .st-key-arex_foot [data-testid="stChatInput"] { border-radius: 14px; }
+.stApp .st-key-arex_foot [data-testid="stChatInputSubmitButton"] { position: relative; }
+.stApp .st-key-arex_foot [data-testid="stChatInputSubmitButton"] svg { opacity: 0 !important; }
+.stApp .st-key-arex_foot [data-testid="stChatInputSubmitButton"]::after {
+    content: ""; position: absolute; left: 50%; top: 50%; width: 15px; height: 15px;
+    background: currentColor; clip-path: polygon(50% 0, 100% 100%, 50% 76%, 0 100%);
+    transform: translate(-50%, -50%); pointer-events: none;
+}
 .arex-nota { font-size: .68rem; color: #94A3B8; text-align: center; padding: 0 6px 8px; line-height: 1.3; }
 
 @media (max-width: 640px) {
@@ -222,44 +234,6 @@ CSS = """
 @media (prefers-reduced-motion: reduce) {
     .st-key-arex_fab::before, .st-key-arex_fab::after, .arex-avatar { animation: none !important; }
 }
-</style>
-"""
-
-CSS_MIDNIGHT = """
-<style>
-.st-key-arex_fab button {
-    background: linear-gradient(135deg, #1D4ED8, #3B82F6) !important;
-    box-shadow: 0 12px 28px -8px rgba(59,130,246,.55), 0 2px 6px rgba(0,0,0,.25);
-}
-.st-key-arex_fab button::after { border-color: #111827; background: #34D399; }
-.st-key-arex_teaser .arex-teaser {
-    background: #151F32; border-color: #263449; color: #F8FAFC;
-    box-shadow: 0 18px 40px -14px rgba(0,0,0,.65);
-}
-.st-key-arex_teaser .arex-teaser b { color: #F8FAFC; }
-.st-key-arex_panel { background: #151F32; border-color: #263449; box-shadow: 0 30px 70px -18px rgba(0,0,0,.7); }
-.arex-head { background: linear-gradient(120deg, #111827, #1D4ED8 68%, #3B82F6 140%); }
-.st-key-arex_bar, .st-key-arex_foot { background: #111827; border-color: #263449; }
-.st-key-arex_msgs { background: #0B1120; }
-.st-key-arex_msgs [data-testid="stChatMessage"] {
-    background: #151F32; border: 1px solid #263449; color: #F8FAFC;
-}
-.st-key-arex_msgs [data-testid="stChatMessage"] p,
-.st-key-arex_msgs [data-testid="stChatMessage"] li,
-.st-key-arex_msgs [data-testid="stChatMessage"] h1,
-.st-key-arex_msgs [data-testid="stChatMessage"] h2,
-.st-key-arex_msgs [data-testid="stChatMessage"] h3 { color: #F8FAFC; }
-.st-key-arex_msgs [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) {
-    background: linear-gradient(135deg, #2563EB, #3B82F6); border-color: #3B82F6;
-}
-.st-key-arex_msgs [data-testid="stChatMessageAvatarAssistant"] { background: #263449; }
-.arex-sug-t { color: #94A3B8; }
-.st-key-arex_sugs button { background: #151F32; border-color: #263449; }
-.st-key-arex_sugs button p { color: #CBD5E1; }
-.st-key-arex_sugs button:hover { background: #1D2B42; border-color: #3B82F6; }
-.st-key-arex_foot [data-testid="stChatInput"] { background: #151F32; border-color: #263449; }
-.st-key-arex_foot [data-testid="stChatInput"] textarea { color: #F8FAFC; }
-.arex-nota { color: #94A3B8; }
 </style>
 """
 
@@ -496,7 +470,7 @@ def _resalte_en_dashboard() -> None:
     gid = st.session_state.get("arex_resaltado_card")
     tarjeta = _TARJETA.get(gid or "")
     if tarjeta:
-        color, sombra = ("#3B82F6", "59,130,246") if st.session_state.get("ui_tema") == "Midnight Pro" else ("#4F46E5", "79,70,229")
+        color, sombra = "#4F46E5", "79,70,229"
         st.markdown(
             f"<style>.st-key-card_{tarjeta} {{ border-color: {color} !important; "
             f"box-shadow: 0 0 0 3px rgba({sombra},.25), 0 14px 30px -14px rgba({sombra},.55) !important; }}"
@@ -506,8 +480,7 @@ def _resalte_en_dashboard() -> None:
 # ---------------------------------------------------------------------------- punto de entrada
 def render() -> None:
     _iniciar()
-    estilos_arex = CSS + (CSS_MIDNIGHT if st.session_state.get("ui_tema") == "Midnight Pro" else "")
-    st.markdown(estilos_arex, unsafe_allow_html=True)
+    st.markdown(CSS, unsafe_allow_html=True)
     _resalte_en_dashboard()
 
     pedido = st.session_state.pop("arex_resaltar", None)

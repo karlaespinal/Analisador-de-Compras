@@ -136,7 +136,7 @@ def _publicar_df(nuevo: pd.DataFrame) -> None:
     fuentes = st.session_state.setdefault("df_fuentes", {})
     clave = _clave_fuente_activa()
     if clave in fuentes and isinstance(fuentes[clave], dict):
-        fuentes[clave]["df"] = nuevo.copy()
+        fuentes[clave]["df"] = nuevo
     guardar_estado_persistente()
 
 
@@ -153,7 +153,10 @@ def deshacer_ultimo_cambio() -> str:
     if tipo == "planificacion" and pila_plan:
         respaldo = pila_plan.pop()
         st.session_state["proy_resultado"] = respaldo["resultado"].copy()
-        for clave in ("proy_arex_resultado", "proy_arex_base_resultado", "proy_arex_fuente", "proy_arex_mapeo"):
+        for clave in (
+            "proy_arex_resultado", "proy_arex_base_resultado", "proy_arex_fuente",
+            "proy_arex_mapeo", "proy_arex_base_firma",
+        ):
             if clave in respaldo:
                 st.session_state[clave] = respaldo[clave]
             else:
@@ -284,7 +287,7 @@ def modificar_datos(codigo: str, descripcion: str) -> str:
             return "Error: `df` debe seguir siendo un DataFrame al terminar."
         if nuevo.empty or nuevo.shape[1] == 0:
             return "Error: el resultado quedó vacío; no se aplicó ningún cambio."
-        nuevo = nuevo.copy().reset_index(drop=True)
+        nuevo = nuevo.reset_index(drop=True)
         nuevo.columns = [str(c) for c in nuevo.columns]
         if nuevo.columns.duplicated().any():
             return "Error: hay nombres de columna duplicados; no se aplicó ningún cambio."
@@ -339,7 +342,7 @@ def modificar_planificacion(codigo: str, descripcion: str) -> str:
         nuevo = espacio.get("df")
         if not isinstance(nuevo, pd.DataFrame) or nuevo.empty:
             return "Error: df debe seguir siendo un DataFrame no vacío. No se aplicó ningún cambio."
-        nuevo = nuevo.copy().reset_index(drop=True)
+        nuevo = nuevo.reset_index(drop=True)
         nuevo.columns = [str(c) for c in nuevo.columns]
         if len(nuevo) != len(actual):
             return "Error: no se permite añadir ni eliminar artículos del resultado de planificación."
@@ -350,20 +353,26 @@ def modificar_planificacion(codigo: str, descripcion: str) -> str:
 
         pila = st.session_state.setdefault("arex_plan_respaldos", [])
         respaldo = {"resultado": actual.copy(), "descripcion": (descripcion or "ajuste de planificación").strip()[:200]}
-        for clave in ("proy_arex_resultado", "proy_arex_base_resultado", "proy_arex_fuente", "proy_arex_mapeo"):
+        for clave in (
+            "proy_arex_resultado", "proy_arex_base_resultado", "proy_arex_fuente",
+            "proy_arex_mapeo", "proy_arex_base_firma",
+        ):
             if clave in st.session_state:
-                valor = st.session_state[clave]
-                respaldo[clave] = valor.copy() if isinstance(valor, (pd.DataFrame, dict)) else valor
+                respaldo[clave] = st.session_state[clave]
         pila.append(respaldo)
         del pila[:-MAX_RESPALDOS]
         _registrar_orden_respaldo("planificacion")
 
         if "proy_arex_base_resultado" not in st.session_state:
-            st.session_state["proy_arex_base_resultado"] = actual.copy()
+            base = st.session_state.get("proy_resultado_base")
+            st.session_state["proy_arex_base_resultado"] = (
+                base if isinstance(base, pd.DataFrame) else actual
+            )
+            st.session_state["proy_arex_base_firma"] = st.session_state.get("proy_resultado_firma")
         fuente = st.session_state.get("proy_datos_fuente")
-        st.session_state["proy_arex_fuente"] = fuente.copy() if isinstance(fuente, pd.DataFrame) else None
+        st.session_state["proy_arex_fuente"] = fuente if isinstance(fuente, pd.DataFrame) else None
         st.session_state["proy_arex_mapeo"] = dict(st.session_state.get("proy_mapeo") or {})
-        st.session_state["proy_arex_resultado"] = nuevo.copy()
+        st.session_state["proy_arex_resultado"] = nuevo
         st.session_state["proy_resultado"] = nuevo
         guardar_estado_persistente()
         _anotar_efecto((descripcion or "Ajuste de planificación").strip()[:160])

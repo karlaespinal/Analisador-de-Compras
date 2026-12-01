@@ -1,7 +1,6 @@
 """Vista Proyectado: cálculo reproducible de necesidades de compra."""
 from __future__ import annotations
 
-import hashlib
 import time
 
 import streamlit as st
@@ -14,7 +13,7 @@ from core.proyectado import calcular_proyectado
 from core.estado import SIN_ASIGNAR, guardar_estado_persistente, obtener_mapeo
 from core.parametros import normalizar_booleano, normalizar_nivel_servicio, normalizar_porcentaje
 from core.medicion_lectura import formatear_metricas, medir_dataframe, recomendar_csv
-from ui.estilos import tarjeta, titulo_seccion, fila_kpis, estado_vacio, mostrar_df, espacio
+from ui.estilos import tarjeta, titulo_seccion, fila_kpis, estado_vacio, mostrar_df, espacio, rerun_fragmento
 from ui.lectura_cache import invalidar_cache_lectura, listar_esquemas_cacheados, listar_tablas_cacheadas
 
 
@@ -136,8 +135,9 @@ def recalcular_proyectado_actual() -> None:
         try:
             cfg = _config_calculo()
             resultado = calcular_proyectado(df, mapeo, cfg)
-            st.session_state["proy_resultado_base"] = resultado.copy()
+            st.session_state["proy_resultado_base"] = resultado
             st.session_state["proy_resultado_firma"] = _firma_calculo(df, mapeo, cfg)
+            st.session_state["proy_resultado_firma_df"] = df
             st.session_state["proy_resultado"] = resultado
             st.session_state["proy_resultado_mapeo"] = dict(mapeo)
             st.session_state["proy_resultado_fuente"] = _nombre_fuente_proyectado()
@@ -145,17 +145,21 @@ def recalcular_proyectado_actual() -> None:
             st.session_state.pop("proy_resultado", None)
             st.session_state.pop("proy_resultado_base", None)
             st.session_state.pop("proy_resultado_firma", None)
+            st.session_state.pop("proy_resultado_firma_df", None)
             st.session_state.pop("proy_resultado_mapeo", None)
             st.session_state.pop("proy_resultado_fuente", None)
     guardar_estado_persistente()
 
 
 def _limpiar_sobrescritura_arex() -> None:
-    for clave in ("proy_arex_resultado", "proy_arex_base_resultado", "proy_arex_fuente", "proy_arex_mapeo"):
+    for clave in (
+        "proy_arex_resultado", "proy_arex_base_resultado", "proy_arex_fuente",
+        "proy_arex_mapeo", "proy_arex_base_firma",
+    ):
         st.session_state.pop(clave, None)
 
 
-@st.dialog("Parámetros de análisis", width="large")
+@st.dialog("Parámetros de análisis", width="large", on_dismiss="rerun")
 def _dialogo_parametros() -> None:
     titulo_seccion("Parámetros de análisis", "Los cambios recalculan el sugerido y actualizan los indicadores del Dashboard.")
     st.session_state["cfg_seg"] = normalizar_porcentaje(
@@ -257,18 +261,14 @@ def _config_calculo():
     }
 
 
-def _firma_calculo(df: pd.DataFrame, mapeo: dict, cfg: dict) -> str | None:
-    """Firma de datos y configuración para reutilizar resultados sin recalcular."""
-    try:
-        valores = pd.util.hash_pandas_object(df, index=True, categorize=True).values.tobytes()
-    except (TypeError, ValueError):
-        return None
-    metadatos = repr((
+def _firma_calculo(df: pd.DataFrame, mapeo: dict, cfg: dict) -> tuple:
+    """Firma ligera de una fuente publicada y su configuración, sin recorrer sus filas."""
+    return (
+        id(df),
         tuple(map(str, df.columns)), tuple(map(str, df.dtypes)),
         tuple(sorted((str(k), repr(v)) for k, v in mapeo.items())),
         tuple(sorted((str(k), repr(v)) for k, v in cfg.items())),
-    )).encode("utf-8")
-    return hashlib.sha256(metadatos + valores).hexdigest()
+    )
 
 
 def _filtrar_resultado(df: pd.DataFrame, solo_compra: bool, buscar: str) -> pd.DataFrame:
@@ -300,8 +300,18 @@ def _nombre_fuente_proyectado() -> str:
     return f"{motor} · {esquema + '.' if esquema else ''}{tabla}"
 
 
+def _publicar_resultado_dashboard(firma, resultado) -> None:
+    version = (firma, id(resultado)) if isinstance(resultado, pd.DataFrame) else None
+    if st.session_state.get("_proy_dashboard_firma") != version:
+        st.session_state["_proy_dashboard_firma"] = version
+        if st.session_state.get("_app_dashboard_rendered_in_full_run", False):
+            # Este resultado también alimenta KPIs visibles fuera del fragment de Proyectado.
+            st.rerun(scope="app")
+
+
 def _mostrar_resultado(df):
     if df is None or df.empty:
+        _publicar_resultado_dashboard(None, None)
         estado_vacio("📈", "Proyección pendiente", "La fuente seleccionada no contiene filas para analizar.")
         return
     _mapeo(df)
@@ -320,17 +330,21 @@ def _mostrar_resultado(df):
     base_cache = st.session_state.get("proy_resultado_base")
     try:
         if (firma is not None and firma == st.session_state.get("proy_resultado_firma")
+                and st.session_state.get("proy_resultado_firma_df") is df
                 and isinstance(base_cache, pd.DataFrame)):
-            resultado = base_cache.copy()
+            resultado = base_cache
         else:
             resultado = calcular_proyectado(df, mapeo_actual, cfg)
-            st.session_state["proy_resultado_base"] = resultado.copy()
+            st.session_state["proy_resultado_base"] = resultado
             st.session_state["proy_resultado_firma"] = firma
+            st.session_state["proy_resultado_firma_df"] = df
     except Exception as exc:
         st.session_state.pop("proy_resultado", None)
         st.session_state.pop("proy_resultado_mapeo", None)
         st.session_state.pop("proy_resultado_base", None)
         st.session_state.pop("proy_resultado_firma", None)
+        st.session_state.pop("proy_resultado_firma_df", None)
+        _publicar_resultado_dashboard(None, None)
         st.toast(f"No se pudo calcular el proyectado: {exc}", icon="⚠️")
         return
     resultado_arex = st.session_state.get("proy_arex_resultado")
@@ -338,15 +352,18 @@ def _mostrar_resultado(df):
     fuente_arex = st.session_state.get("proy_arex_fuente")
     mapeo_arex = st.session_state.get("proy_arex_mapeo")
     if (isinstance(resultado_arex, pd.DataFrame) and isinstance(base_arex, pd.DataFrame)
-            and isinstance(fuente_arex, pd.DataFrame) and base_arex.equals(resultado)
-            and fuente_arex.equals(df) and mapeo_arex == mapeo_actual):
-        resultado = resultado_arex.copy()
+            and isinstance(fuente_arex, pd.DataFrame) and base_arex is base_cache
+            and fuente_arex is df and st.session_state.get("proy_arex_base_firma") == firma
+            and mapeo_arex == mapeo_actual):
+        resultado = resultado_arex
     elif any(clave in st.session_state for clave in (
-            "proy_arex_resultado", "proy_arex_base_resultado", "proy_arex_fuente", "proy_arex_mapeo")):
+            "proy_arex_resultado", "proy_arex_base_resultado", "proy_arex_fuente",
+            "proy_arex_mapeo", "proy_arex_base_firma")):
         _limpiar_sobrescritura_arex()
     st.session_state["proy_resultado"] = resultado
     st.session_state["proy_resultado_mapeo"] = mapeo_actual
     st.session_state["proy_resultado_fuente"] = _nombre_fuente_proyectado()
+    _publicar_resultado_dashboard(firma, resultado)
     total_sugerido = int(pd.to_numeric(resultado["Sugerido de compra"], errors="coerce").fillna(0).sum())
     requieren = int((resultado["Sugerido de compra"] > 0).sum())
     fila_kpis([
@@ -390,11 +407,15 @@ def _mostrar_resultado(df):
         c3.caption("Los valores son sugerencias analíticas; revisa las condiciones comerciales antes de emitir una orden.")
 
 
+@st.fragment
 def render():
     st.markdown('<div class="live-header" style="border-color:#A7F3D0;background:linear-gradient(100deg,#ECFDF5,#F0FDFA);color:#065F46"><span>◈ MOTOR DE PLANIFICACIÓN · PROYECTADO</span><span class="live-badge" style="background:#D1FAE5;color:#047857">SUGERIDOS</span></div>', unsafe_allow_html=True)
     if st.button("⚙️ Parámetros de análisis", key="proy_btn_parametros"):
         _dialogo_parametros()
     with tarjeta("proy_fuente"):
+        if not st.session_state.get("_proy_origen_inicializado"):
+            st.session_state["proy_origen"] = "Datos cargados"
+            st.session_state["_proy_origen_inicializado"] = True
         titulo_seccion("Origen de información", "Utiliza los datos activos, carga un archivo independiente o consulta una tabla conectada.")
         st.radio("Fuente", ["Datos cargados", "Excel / CSV independiente", "Base de datos"], horizontal=True, key="proy_origen")
         tipo = st.session_state["proy_origen"]
@@ -436,7 +457,7 @@ def render():
                     invalidar_cache_lectura()
                     st.session_state.pop("proy_sql_refresh", None)
                     st.session_state.pop("proy_datos_fuente", None)
-                    st.rerun()
+                    rerun_fragmento()
         try:
             df = _fuente()
         except Exception as exc:
@@ -463,6 +484,7 @@ def render():
         st.session_state.pop("proy_resultado", None)
         st.session_state.pop("proy_resultado_mapeo", None)
         st.session_state.pop("proy_resultado_fuente", None)
+        _publicar_resultado_dashboard(None, None)
         with tarjeta("proy_vacio"):
             estado_vacio("📈", "Proyección pendiente", "Carga datos o selecciona una tabla de base de datos para calcular los sugeridos.")
         return

@@ -14,6 +14,7 @@ from database.consultas import (
     listar_esquemas,
     listar_tablas,
     obtener_columnas,
+    limpiar_cache_reflexion,
 )
 
 TTL_LECTURA_SEGUNDOS = 30
@@ -116,6 +117,7 @@ def consultar_pagina_cacheada(engine, tabla: str, esquema: str | None = None,
 
 def invalidar_cache_lectura() -> None:
     """Fuerza una nueva lectura de metadatos, conteos y páginas desde la base de datos."""
+    limpiar_cache_reflexion()
     for funcion in (_listar_bases, _listar_esquemas, _listar_tablas, _obtener_columnas,
                     _contar_registros, _consultar_pagina):
         funcion.clear()

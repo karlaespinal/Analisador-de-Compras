@@ -2,3 +2,6 @@ project_id = "arex-multiempresa"
 
 [functions.invitar-usuario]
 verify_jwt = true
+
+[functions.control-accesos]
+verify_jwt = true
