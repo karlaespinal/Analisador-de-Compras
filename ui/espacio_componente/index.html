@@ -1,0 +1,17 @@
+<main class="app">
+  <header class="toolbar">
+    <strong id="nombre"></strong>
+    <span class="ayuda">Arrastra desde el encabezado · Redimensiona desde la esquina · Ctrl+Z deshace</span>
+    <label class="selector-fondo">Fondo <input id="color_fondo" type="color" aria-label="Color de fondo del lienzo"></label>
+    <button id="duplicar" type="button">Duplicar</button>
+    <button id="bloquear" type="button">Bloquear</button>
+    <button id="frente" type="button">Al frente</button>
+    <button id="grilla" type="button">Snap: no</button>
+    <button id="zoom_menos" type="button">−</button><span id="zoom">100%</span><button id="zoom_mas" type="button">＋</button>
+    <button id="eliminar" type="button">Eliminar</button>
+    <button id="presentar" type="button">▶ Presentar</button>
+  </header>
+  <nav id="paginas" aria-label="Páginas"></nav>
+  <div class="zona"><div id="lienzo" tabindex="0"></div></div>
+  <div id="presentacion" class="presentacion" hidden><button class="salir">Salir · Esc</button><button class="anterior">←</button><div class="diapositiva"></div><button class="siguiente">→</button><span class="contador"></span></div>
+</main>

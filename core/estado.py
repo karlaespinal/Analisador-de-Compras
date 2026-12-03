@@ -76,14 +76,14 @@ def _construir_preferencias() -> dict:
         "map_abc_sistema", "map_marca", "map_numero_interno", "map_fecha_llegada",
         "map_descripcion_en", "map_transito", "map_minimo", "map_maximo", "map_venta_prom",
         "map_prediccion", "map_tendencia", "map_sugerido", "map_fecha_venta",
-        "map_unidades_venta", "map_ventas_ultimo", "map_ventas_actual",
+        "map_unidades_venta", "map_unidad_medida", "map_ventas_ultimo", "map_ventas_actual",
         "bd_postgresql_host", "bd_postgresql_puerto", "bd_postgresql_nombre",
         "bd_postgresql_usuario", "bd_postgresql_extra", "bd_sql_server_host",
         "bd_sql_server_puerto", "bd_sql_server_nombre", "bd_sql_server_usuario",
         "bd_sql_server_extra", "bd_mysql_host", "bd_mysql_puerto", "bd_mysql_nombre",
         "bd_mysql_usuario", "bd_mysql_extra", "bd_oracle_host", "bd_oracle_puerto",
         "bd_oracle_nombre", "bd_oracle_usuario", "bd_oracle_extra", "cfg_empresa",
-        "cfg_moneda", "cfg_leadtime", "cfg_seg", "cfg_servicio", "cfg_hist",
+        "cfg_moneda", "cfg_fondo", "cfg_fondo_brillo", "cfg_leadtime", "cfg_seg", "cfg_servicio", "cfg_hist",
         "cfg_agrupar_codigos", "cfg_consolidar_equivalentes", "cfg_efectividad", "cfg_efectividad_min", "cfg_pendiente",
         "cfg_abc", "cfg_abc_base", "cfg_abc_origen", "cfg_transito_stock",
         "integracion_plantillas", "integracion_historial",
@@ -91,7 +91,7 @@ def _construir_preferencias() -> dict:
     datos = {clave: st.session_state.get(clave) for clave in claves}
     prefijos_dashboard = (
         "dash_fuente_", "dash_integrar_", "dash_llave_", "dash_map_",
-        "dash_periodo_ventas", "dash_sql_", "dash_excel_hoja_",
+        "dash_periodo_ventas", "dash_sql_", "dash_excel_hoja_", "espacio_", "vend_",
     )
     datos.update({
         clave: st.session_state[clave] for clave in st.session_state

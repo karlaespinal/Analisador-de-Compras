@@ -50,6 +50,7 @@ ROLES: dict[str, tuple[str, list[str]]] = {
                                       "consumo promedio", "venta mensual", "demanda promedio"]),
     "fecha_venta": ("Fecha de venta", ["fecha venta", "fecha de venta", "sales date", "transaction date", "created at"]),
     "unidades_venta": ("Unidades vendidas", ["unidades vendidas", "cantidad vendida", "units sold", "sales quantity", "qty"]),
+    "unidad_medida": ("Unidad de medida", ["UND./MED."]),
     "prediccion": ("Predicción de demanda", ["prediccion", "prediccion prox mes", "prediccion demanda",
                                              "forecast", "pronostico"]),
     "tendencia": ("Tendencia", ["tendencia", "trend"]),

@@ -64,6 +64,26 @@ class PruebasPersistenciaPreferencias(unittest.TestCase):
 
         self.assertIs(preferencias["cfg_consolidar_equivalentes"], True)
 
+    def test_mapeo_vendedores_persiste_solo_configuracion_no_estado_temporal(self):
+        estado_sesion = {
+            "vend_fuente_comercial": {
+                "tipo": "CSV",
+                "archivo": "ventas.csv",
+                "fila_encabezado": 2,
+                "firma_estructura": [{"columna": "asesor", "tipo": "object"}],
+            },
+            "vend_map_comercial": {"vendedor": "asesor"},
+            "_vend_upload_comercial": b"contenido temporal",
+            "_vend_cache_sesion": "sesion-temporal",
+        }
+        with patch.object(estado.st, "session_state", estado_sesion):
+            preferencias = estado._construir_preferencias()
+
+        self.assertEqual(preferencias["vend_map_comercial"], {"vendedor": "asesor"})
+        self.assertEqual(preferencias["vend_fuente_comercial"]["tipo"], "CSV")
+        self.assertNotIn("_vend_upload_comercial", preferencias)
+        self.assertNotIn("_vend_cache_sesion", preferencias)
+
     def test_cinco_cambios_rapidos_se_guarda_el_valor_final_en_el_siguiente_rerun(self):
         cliente = ClientePreferenciasFalso()
         estado_sesion = self._estado(cliente, _estado_inicializado=True, cfg_hist=12)

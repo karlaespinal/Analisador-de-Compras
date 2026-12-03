@@ -98,8 +98,17 @@ class PruebasTema(unittest.TestCase):
         self.assertIn("color-scheme: light", css)
         self.assertNotIn("ui-tema-midnight", css)
 
+    def test_fondos_disponibles_se_muestran_y_se_ajustan_a_pantalla(self):
+        fondos = estilos.listar_fondos()
+        self.assertIn("fondo1.jpg", fondos)
+
+        css = estilos.generar_css_fondo("fondo1.jpg")
+        self.assertIn("background-size: cover", css)
+        self.assertIn("data:image/jpeg;base64,", css)
+        self.assertEqual(estilos.generar_css_fondo("../login_hero.jpg"), "")
+
     def test_preferencias_generales_se_guardan_en_archivo_local(self):
-        sesion = {"cfg_empresa": "Compras Norte"}
+        sesion = {"cfg_empresa": "Compras Norte", "cfg_fondo": "fondo1.jpg"}
         with TemporaryDirectory() as carpeta:
             archivo = Path(carpeta) / "preferencias.json"
             with (
@@ -111,6 +120,7 @@ class PruebasTema(unittest.TestCase):
             guardado = json.loads(archivo.read_text(encoding="utf-8"))
 
         self.assertEqual(guardado["cfg_empresa"], "Compras Norte")
+        self.assertEqual(guardado["cfg_fondo"], "fondo1.jpg")
         self.assertNotIn("ui_tema", guardado)
 
     def test_preferencias_generales_se_guardan_en_supabase(self):

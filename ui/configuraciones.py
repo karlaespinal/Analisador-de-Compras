@@ -6,6 +6,7 @@ import streamlit as st
 from core.carga import ROLES
 from core.arex import MODELO_DEFAULT, fuente_api_key, obtener_api_key, probar_api_key
 from core.estado import SIN_ASIGNAR, redetectar_mapeo, guardar_estado_persistente
+from ui import estilos
 from ui.estilos import espacio, tarjeta, titulo_seccion
 
 
@@ -26,6 +27,36 @@ def _generales() -> None:
             st.caption("Se muestra en el encabezado y en los indicadores")
             st.text_input("Empresa / proyecto", key="cfg_empresa", placeholder="Ej. Compras Planta Norte", on_change=_guardar_y_actualizar_global)
             st.selectbox("Moneda", ["US$", "RD$", "€", "MX$", "$"], key="cfg_moneda", on_change=_guardar_y_actualizar_global)
+            fondos = estilos.listar_fondos()
+            opciones_fondo = ["Sin fondo"] + fondos
+            if st.session_state.get("cfg_fondo") not in opciones_fondo:
+                st.session_state["cfg_fondo"] = "Sin fondo"
+            st.selectbox(
+                "Fondo de pantalla", opciones_fondo, key="cfg_fondo",
+                on_change=guardar_estado_persistente,
+                help="El fondo seleccionado se adapta al tamaño de la pantalla.",
+            )
+            st.session_state.setdefault("cfg_fondo_brillo", 100)
+            brillo = st.slider(
+                "Brillo del fondo", min_value=40, max_value=160, step=5,
+                key="cfg_fondo_brillo",
+                on_change=guardar_estado_persistente,
+                help="100 % conserva el brillo original; un valor menor oscurece y uno mayor aclara el fondo.",
+            )
+            if fondos:
+                st.caption("Fondos disponibles en assets/fondos")
+                columnas = st.columns(min(3, len(fondos)))
+                for indice, fondo in enumerate(fondos):
+                    with columnas[indice % len(columnas)]:
+                        st.image(str(estilos.FONDOS_DIR / fondo), width=160)
+                        marca = "✓ " if fondo == st.session_state.get("cfg_fondo") else ""
+                        st.caption(f"{marca}{fondo}")
+            else:
+                st.info("Agrega imágenes JPG, PNG o WebP en assets/fondos para disponer de fondos.")
+            st.markdown(
+                estilos.generar_css_fondo(st.session_state.get("cfg_fondo"), brillo),
+                unsafe_allow_html=True,
+            )
 
 
 def _mapeo() -> None:
@@ -47,7 +78,11 @@ def _mapeo() -> None:
             roles = sorted(ROLES.items(), key=lambda item: item[1][0].casefold())
             for i in range(0, len(roles), 3):
                 for col_ui, (rol, (etiqueta, _)) in zip(st.columns(3, gap="medium"), roles[i:i + 3]):
-                    col_ui.selectbox(etiqueta, opciones, key=f"map_{rol}", disabled=df is None, on_change=_guardar_y_actualizar_global)
+                    col_ui.selectbox(
+                        etiqueta, opciones, key=f"map_{rol}", disabled=df is None,
+                        on_change=_guardar_y_actualizar_global,
+                        help="Este mapeo corresponde a la unidad de medida." if rol == "unidad_medida" else None,
+                    )
 
             if df is not None:
                 asignadas = sum(1 for rol in ROLES if st.session_state.get(f"map_{rol}", SIN_ASIGNAR) != SIN_ASIGNAR)
@@ -171,6 +206,9 @@ def render() -> None:
     _generales()
     espacio(6)
     _mapeo()
+    espacio(6)
+    from ui.vendedores import render_mapeo
+    render_mapeo()
     espacio(6)
     _configuracion_arex()
     espacio(6)

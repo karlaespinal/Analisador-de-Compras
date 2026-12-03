@@ -1,8 +1,11 @@
 """Estilos globales y pequeños componentes visuales reutilizables."""
 from __future__ import annotations
 
+import base64
 import html
 import inspect
+import mimetypes
+from pathlib import Path
 
 import streamlit as st
 from streamlit.errors import StreamlitAPIException
@@ -15,6 +18,8 @@ PALETA = {
     "rojo": "#EF4444",
     "violeta": "#8B5CF6",
 }
+FONDOS_DIR = Path(__file__).resolve().parents[1] / "assets" / "fondos"
+EXTENSIONES_FONDO = {".jpg", ".jpeg", ".png", ".webp"}
 TEMA_CLARO = "Claro (actual)"
 TEMAS = (TEMA_CLARO,)
 TOKENS_TEMA = {
@@ -51,6 +56,88 @@ TOKENS_TEMA = {
 def obtener_tokens_tema(tema: str | None = None) -> dict[str, str]:
     nombre = tema if tema in TOKENS_TEMA else TEMA_CLARO
     return dict(TOKENS_TEMA[nombre])
+
+
+def listar_fondos() -> list[str]:
+    """Devuelve los nombres de imagen disponibles en la carpeta de fondos."""
+    if not FONDOS_DIR.is_dir():
+        return []
+    return sorted(
+        (ruta.name for ruta in FONDOS_DIR.iterdir()
+         if ruta.is_file() and ruta.suffix.lower() in EXTENSIONES_FONDO),
+        key=str.casefold,
+    )
+
+
+def _ruta_fondo(nombre: str | None) -> Path | None:
+    if not nombre:
+        return None
+    carpeta = FONDOS_DIR.resolve()
+    ruta = (carpeta / nombre).resolve()
+    if ruta.parent != carpeta or not ruta.is_file() or ruta.suffix.lower() not in EXTENSIONES_FONDO:
+        return None
+    return ruta
+
+
+@st.cache_data(show_spinner=False)
+def _fondo_data_uri(ruta: str, modificado_ns: int, tamano: int, mime: str) -> str:
+    contenido = base64.b64encode(Path(ruta).read_bytes()).decode("ascii")
+    return f"data:{mime};base64,{contenido}"
+
+
+def generar_css_fondo(nombre: str | None = None, brillo: int = 100) -> str:
+    """Construye el CSS del fondo elegido, con brillo independiente del contenido."""
+    ruta = _ruta_fondo(nombre)
+    sin_fondo = not nombre or nombre == "Sin fondo"
+    if ruta is None and not sin_fondo:
+        return ""
+    brillo = max(40, min(160, int(brillo)))
+    if ruta is None:
+        if brillo == 100:
+            return ""
+        canal = round(255 * min(brillo, 100) / 100)
+        color_fondo = f"rgb({canal}, {canal}, {canal})"
+        return f'''<style>
+:root:has(.ui-tema-claro) body,
+:root:has(.ui-tema-claro) .stApp,
+:root:has(.ui-tema-claro) [data-testid="stAppViewContainer"],
+:root:has(.ui-tema-claro) header[data-testid="stHeader"] {{
+    background-color: {color_fondo} !important;
+}}
+:root:has(.ui-tema-claro) .stApp {{ background-image: none !important; }}
+:root:has(.ui-tema-claro) [data-testid="stMain"],
+:root:has(.ui-tema-claro) [data-testid="stMainBlockContainer"] {{
+    background-color: transparent !important;
+}}
+</style>'''
+
+    stat = ruta.stat()
+    mime = mimetypes.guess_type(ruta.name)[0] or "application/octet-stream"
+    imagen = _fondo_data_uri(str(ruta), stat.st_mtime_ns, stat.st_size, mime)
+    if brillo < 100:
+        capa = f"rgba(0, 0, 0, {(100 - brillo) / 100:.3f})"
+    else:
+        capa = f"rgba(255, 255, 255, {(brillo - 100) / 100:.3f})"
+    return f'''<style>
+:root:has(.ui-tema-claro) body,
+:root:has(.ui-tema-claro) .stApp,
+:root:has(.ui-tema-claro) [data-testid="stAppViewContainer"] {{
+    background-color: transparent !important;
+}}
+:root:has(.ui-tema-claro) .stApp {{
+    background-image: linear-gradient({capa}, {capa}), url("{imagen}") !important;
+    background-position: center center !important;
+    background-repeat: no-repeat !important;
+    background-size: cover, cover !important;
+    background-attachment: fixed !important;
+    min-height: 100vh;
+    min-height: 100dvh;
+}}
+:root:has(.ui-tema-claro) [data-testid="stMain"],
+:root:has(.ui-tema-claro) [data-testid="stMainBlockContainer"] {{
+    background-color: transparent !important;
+}}
+</style>'''
 
 
 def pestañas_con_carga_diferida(etiquetas: list[str], key: str):
@@ -622,7 +709,14 @@ def generar_css_tema(tema: str | None = None) -> str:
 def aplicar_estilos() -> None:
     clase = "ui-tema-claro"
     marcador = f'<span class="{clase}" aria-hidden="true"></span>'
-    st.markdown(marcador + CSS + generar_css_tema(TEMA_CLARO), unsafe_allow_html=True)
+    st.markdown(
+        marcador + CSS + generar_css_tema(TEMA_CLARO)
+        + generar_css_fondo(
+            st.session_state.get("cfg_fondo"),
+            st.session_state.get("cfg_fondo_brillo", 100),
+        ),
+        unsafe_allow_html=True,
+    )
 
 
 # ------------------------------------------------------------------ componentes

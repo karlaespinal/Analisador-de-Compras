@@ -1,0 +1,1 @@
+"""Lógica independiente del módulo de vendedores y proveedores."""

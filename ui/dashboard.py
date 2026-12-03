@@ -742,6 +742,23 @@ def _vista_vacia() -> None:
                      "Importa un Excel o CSV, o conecta una base de datos desde «Datos lineal» para comenzar el análisis.")
 
 
+def _render_vendedores() -> None:
+    try:
+        from ui.vendedores import render_dashboard
+
+        render_dashboard()
+    except Exception as exc:
+        st.warning(f"No se pudo preparar el Dashboard de Vendedores: {str(exc)[:400]}")
+
+
+def _pestana_vendedores_sola() -> None:
+    st.markdown("### Centro de análisis")
+    st.caption("El análisis de Vendedores y Proveedores utiliza fuentes independientes del inventario.")
+    pestaña = st.tabs(["Vendedores"], key="categorias_dashboard_vendedores")[0]
+    with pestaña:
+        _render_vendedores()
+
+
 def _filtros(df, m):
     filtrado = df
     seleccion_filtros = []
@@ -1193,15 +1210,18 @@ def render() -> None:
             m = detectar_mapeo(list(df.columns))
         else:
             _vista_vacia()
+            _pestana_vendedores_sola()
             return
     if df.empty:
         _vista_vacia()
+        _pestana_vendedores_sola()
         return
     moneda = st.session_state.get("cfg_moneda", "US$")
     filtrado = _filtros(df, m)
     espacio(6)
     if filtrado.empty:
         aviso("Ningún SKU coincide con los filtros seleccionados")
+        _pestana_vendedores_sola()
         return
     estado = _estado_dashboard(filtrado, m)
     k = _kpis_dashboard(filtrado, m, estado)
@@ -1229,7 +1249,7 @@ def render() -> None:
     st.markdown("### Centro de análisis")
     st.caption("Selecciona una categoría para explorar sus gráficos, indicadores y explicaciones.")
     nombres_categorias = list(CATEGORIAS)
-    nombres_pestanas = nombres_categorias + [PRESENTACION]
+    nombres_pestanas = nombres_categorias + ["Vendedores", PRESENTACION]
     # Este selector conserva la carga bajo demanda, pero solo reejecuta este fragment.
     tabs = st.tabs(nombres_pestanas, key="categorias_dashboard", on_change="rerun")
     renderizadores = {
@@ -1244,6 +1264,9 @@ def render() -> None:
         if not bool(getattr(tab, "open", True)):
             continue
         with tab:
+            if nombre == "Vendedores":
+                _render_vendedores()
+                continue
             if nombre == PRESENTACION:
                 contenidos_presentacion = {}
                 errores_presentacion = {}
